@@ -93,16 +93,59 @@ export function cleanMarks(raw: RawMark[], duration: number): Mark[] {
   return inOrder([...best.values()].map(({ rank: _rank, ...mark }) => mark));
 }
 
+/** Соседние серии, по которым можно узнать место эндинга: ближние первыми. */
+export const NEAR = [1, -1, 2, -2, 3, -3];
+/** Стольких согласных соседей достаточно, чтобы пропускать самим. */
+const ENOUGH = 3;
+const NEAR_AGREE_S = 3;
+
+/** Эндинги соседей сошлись: спрашивать остальных незачем. */
+export const settledBy = (endings: Mark[]): boolean => endings.length >= ENOUGH && agreeing(endings).length === endings.length;
+
+/** Самая большая группа тех, что начинаются в одно и то же время. */
+function agreeing(endings: Mark[]): Mark[] {
+  let best: Mark[] = [];
+  for (const { start } of endings) {
+    const group = endings.filter((mark) => mark.start >= start && mark.start - start <= NEAR_AGREE_S);
+    if (group.length > best.length) best = group;
+  }
+  return best;
+}
+
 /**
- * Эндинг соседней серии – подсказка, когда у этой его нет: он почти всегда стоит на одном
- * месте от конца. Опенинг так не угадать, он гуляет от серии к серии.
+ * Эндинг не отметили, но у соседних серий он известен и почти всегда стоит на том же месте. Опенинг так не угадать: он гуляет.
+ * На 3657 сериях AniLiberty: согласны трое и больше – промах раньше эндинга в 2% случаев, один или двое – в 13–28%.
+ * Поэтому по одному-двум соседям только предлагаем кнопку.
+ * @param endings эндинги соседних серий такой же длины, уже отсчитанные от конца этой.
+ * @param doubt эндинга в этой серии может и не быть.
  */
-export function borrowEnding(marks: Mark[], neighbour: Mark[], duration: number, neighbourDuration: number): Mark[] {
-  if (marks.some((mark) => mark.kind === 'ed')) return marks;
-  const ending = neighbour.find((mark) => mark.kind === 'ed');
-  if (!ending || Math.abs(duration - neighbourDuration) > SAME_CUT_S) return marks;
-  const start = duration - (neighbourDuration - ending.start);
-  return inOrder([...marks, { kind: 'ed', start, end: Math.min(duration, start + ending.end - ending.start), sure: false }]);
+export function endingLikeNear(endings: Mark[], doubt: boolean): Mark | null {
+  const group = agreeing(endings);
+  const [first] = group.sort((a, b) => b.start - a.start);
+  if (!first) return null;
+  // Соседи спорят – одному из них верить тоже нельзя.
+  if (group.length < endings.length * 0.75) return null;
+  // Из согласных берём самый поздний: лучше показать секунду титров, чем срезать сцену.
+  return { kind: 'ed', start: first.start, end: first.end, sure: !doubt && group.length >= ENOUGH };
+}
+
+/** Эндинг соседней серии, пересчитанный от конца этой; null – его нет или версия другой длины. */
+export function endingOf(raw: RawMark[], duration: number): Mark | null {
+  const ending = cleanMarks(raw, duration).find((mark) => mark.kind === 'ed' && mark.sure);
+  const length = raw.find((item) => item.skipType === 'ed' && Math.abs(item.episodeLength - duration) <= SAME_CUT_S)?.episodeLength;
+  if (!ending || !length) return null;
+  const shift = duration - length;
+  return { ...ending, start: ending.start + shift, end: Math.min(duration, ending.end + shift) };
+}
+
+/** У этой серии команда озвучки отметила опенинг, а эндинг – нет: возможно, его там и не было. */
+export function endingDoubted(episodes: LibertyEpisode[], episode: number): boolean {
+  const own = episodes.find(({ ordinal }) => ordinal === episode);
+  return Boolean(own?.opening?.stop) && !own?.ending?.start;
+}
+
+export function withEnding(marks: Mark[], ending: Mark | null): Mark[] {
+  return !ending || marks.some((mark) => mark.kind === 'ed') ? marks : inOrder([...marks, ending]);
 }
 
 /** Правки зрителя: своя метка вместо чужой, null – метку убрали. */

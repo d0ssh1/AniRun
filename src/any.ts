@@ -3,6 +3,7 @@
  * Фрейм с видео – главный: узнаёт серию (спрашивая и страницу вокруг) и ведёт её.
  */
 import { enterFilm, filmLost, filmOn, leaveFilm, playerBox } from './any/film';
+import { asksToResume } from './any/own-place';
 import { pageInfo } from './any/page-info';
 import { Session, type Playing, type Travel } from './any/session';
 import { roots } from './any/roots';
@@ -10,7 +11,7 @@ import { findStep } from './any/steps';
 import { answerTop, siteHost } from './any/top';
 import { identify, seriesPath, siteOf } from './shared/episode';
 import { STATUS_MESSAGE, type FilmNotice, type FindRequest, type FoundAnime, type GoNotice, type Pending, type Status, type TabRequest, type TopAsk, type TopPage, type TopRequest } from './shared/messages';
-import { alive, loadMemory, loadSettings, onSettings } from './shared/settings';
+import { alive, loadMemory, loadSettings, onForgotten, onSettings } from './shared/settings';
 
 const TOP = window === window.top;
 const TICK_MS = 1000;
@@ -35,6 +36,8 @@ let nudged = false;
 let nudgeUntil = NUDGE_MS;
 /** Серию сменили мы, а страница осталась прежней. */
 let movedHere = false;
+/** До начала серии плеер предлагал продолжить с места, которое помнит сам. */
+let ownPlace = false;
 /** Плеер во фрейме спрашивал о странице: значит, он есть. */
 let asked = false;
 
@@ -118,6 +121,8 @@ function wake(): boolean {
 
 async function stepNow(todo: 'look' | 'open', episode: number, to: 1 | -1): Promise<boolean> {
   for (const by of ['number', 'words'] as const) {
+    // Кнопка «дальше» шагает от той серии, что сейчас: сайт мог перейти сам, пока мы собирались.
+    if (by === 'words' && todo === 'open' && (await alreadyAt(episode + to))) return true;
     const own = findStep(document, episode, to, by);
     if (own) {
       if (todo === 'open') own();
@@ -128,6 +133,12 @@ async function stepNow(todo: 'look' | 'open', episode: number, to: 1 | -1): Prom
     if (top || (top === null && todo === 'open')) return true;
   }
   return false;
+}
+
+/** Страница или плеер уже показывают эту серию. */
+async function alreadyAt(episode: number): Promise<boolean> {
+  const now = await askTop<TopPage>({ do: 'page' });
+  return Boolean(now?.info) && identify(TOP ? { top: now!.info } : { top: now!.info, frame: pageInfo() }).episode === episode;
 }
 
 const travel: Travel = {
@@ -243,7 +254,8 @@ async function recognize(video: HTMLVideoElement, mine: number): Promise<void> {
     if (mine !== round) return;
     // То же видео, но серия другая: в прошлый раз страница ещё не успела обновиться.
     session?.stop(false);
-    session = new Session(video, playing, settings, memory, travel, pending, filmKey !== null, took.since);
+    session = new Session(video, playing, settings, memory, travel, pending, filmKey !== null, took.since, ownPlace);
+    ownPlace = false;
   }
 }
 
@@ -258,6 +270,7 @@ function tick(): void {
   const video = mainVideo();
   if (!video) {
     if (session && !session.video.isConnected) drop();
+    ownPlace ||= document.querySelector('video') !== null && asksToResume(document);
     void nudge();
     return;
   }
@@ -358,6 +371,7 @@ document.addEventListener('fullscreenchange', () => {
   void send({ type: 'anirun:film', on: false });
 });
 
+onForgotten(() => session?.forget());
 onSettings((settings) => {
   session?.applySettings(settings);
   // Сайт включили или выключили в окошке.

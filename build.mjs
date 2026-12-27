@@ -1,4 +1,4 @@
-/** Сборка AniRun: пять самостоятельных файлов и статика в dist/. */
+/** Сборка AniRun: шесть самостоятельных файлов и статика в dist/. */
 import { build, context } from 'esbuild';
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -20,7 +20,7 @@ if (process.argv.includes('--test')) {
     format: 'iife',
     minify: !watch,
     sourcemap: watch ? 'inline' : false,
-    entryPoints: { early: at('src/early.ts'), content: at('src/content.ts'), any: at('src/any.ts'), background: at('src/background.ts'), popup: at('src/popup.ts') },
+    entryPoints: { early: at('src/early.ts'), content: at('src/content.ts'), any: at('src/any.ts'), background: at('src/background.ts'), popup: at('src/popup.ts'), options: at('src/options.ts') },
     outdir: at('dist'),
   };
   if (watch) await (await context(options)).watch();

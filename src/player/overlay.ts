@@ -127,7 +127,7 @@ export class Overlay {
     pill.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4.5 4 9l4.5 4.5M4.5 9H14a5.25 5.25 0 0 1 0 10.5H9.5"/></svg>');
     this.note = el(this.doc, 'div', { className: 'offer is-undo' }, pill);
     this.corner.append(this.note);
-    this.noteTimer = window.setTimeout(() => this.hush(), 6000);
+    this.hushIn(6000);
   }
 
   /** @param ms сколько держать; 0 – пока не уберут. */
@@ -139,11 +139,20 @@ export class Overlay {
     };
     this.note = el(this.doc, 'div', { className: 'note' }, el(this.doc, 'span', { textContent: text }), action ? this.pill({ ...action, run }) : null);
     this.corner.prepend(this.note);
-    if (ms) this.noteTimer = window.setTimeout(() => this.hush(), ms);
+    if (ms) this.hushIn(ms);
+  }
+
+  /** Время идёт, только пока сообщение видно: под рекламой его никто не прочёл бы. */
+  private hushIn(ms: number): void {
+    let left = ms;
+    this.noteTimer = window.setInterval(() => {
+      if (this.host.style.visibility !== 'hidden') left -= 200;
+      if (left <= 0) this.hush();
+    }, 200);
   }
 
   hush(): void {
-    clearTimeout(this.noteTimer);
+    clearInterval(this.noteTimer);
     this.note?.remove();
     this.note = null;
   }
@@ -170,6 +179,11 @@ export class Overlay {
     this.layer.classList.add('is-free');
     this.layer.classList.toggle('is-full', large);
     this.layer.style.setProperty('--bottom', `${bottom}px`);
+  }
+
+  /** Предлагаем ли сейчас вернуть пропущенное. */
+  get undoing(): boolean {
+    return this.note?.classList.contains('is-undo') ?? false;
   }
 
   /** Предлагаем ли сейчас что-то пропустить. */
@@ -240,7 +254,7 @@ export class Overlay {
   }
 
   remove(): void {
-    clearTimeout(this.noteTimer);
+    clearInterval(this.noteTimer);
     this.host.remove();
   }
 }

@@ -91,10 +91,7 @@
 .anirun .video-js .vjs-progress-holder .vjs-play-progress {
   background: var(--anirun-yellow);
 }
-/*
- * Опенинг и эндинг. Лежат под пройденным: жёлтый всегда значит «досюда досмотрено», без голубых дыр.
- * Поверх остаются только границы – по ним видно, куда отмотать.
- */
+/* Опенинг и эндинг. На просмотренной части они темнее: видно и где был опенинг, и докуда дошли. */
 .anirun .anirun-marks {
   left: 0;
   width: 100%;
@@ -108,8 +105,11 @@
   background: var(--anirun-blue);
   box-shadow: -2px 0 0 #11141b, 2px 0 0 #11141b;
 }
-.anirun .anirun-marks.is-edges i {
-  background: none;
+.anirun .anirun-marks.is-passed {
+  clip-path: inset(0 calc(100% - var(--passed, 0%)) 0 0);
+}
+.anirun .anirun-marks.is-passed i {
+  background: #5b7fc4;
 }
 
 .anirun .video-js .vjs-volume-bar {

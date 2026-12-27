@@ -30,3 +30,21 @@ export function toggle(doc: Document, text: string, id: string, onChange: (on: b
   input.addEventListener('click', () => byMouse && setTimeout(() => input.blur()));
   return { row, input };
 }
+
+export interface Segments<T> {
+  row: HTMLElement;
+  set(value: T): void;
+}
+
+/** Строка с выбором одного из нескольких: всё видно сразу, раскрывать нечего. */
+export function segments<T extends string | number>(doc: Document, text: string, options: ReadonlyArray<readonly [T, string]>, onChange: (value: T) => void): Segments<T> {
+  const name = `choice-${text}`;
+  const inputs = options.map(([value]) => {
+    const input = el(doc, 'input', { type: 'radio', name, value: String(value) });
+    input.addEventListener('change', () => onChange(value));
+    return input;
+  });
+  const labels = options.map(([, title], index) => el(doc, 'label', {}, inputs[index]!, el(doc, 'span', { textContent: title })));
+  const row = el(doc, 'div', { className: 'row' }, el(doc, 'span', { textContent: text }), el(doc, 'div', { className: 'segments', attrs: { role: 'radiogroup', 'aria-label': text } }, ...labels));
+  return { row, set: (value) => options.forEach(([own], index) => (inputs[index]!.checked = own === value)) };
+}

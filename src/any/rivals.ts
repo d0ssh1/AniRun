@@ -21,6 +21,8 @@ export function covered(video: HTMLVideoElement): boolean {
   });
 }
 
+/** Своя «Следующая серия» плеера – та же кнопка второй раз. */
+const NEXT = /^(?:следующ(?:ая|ий)\s+(?:серия|эпизод)|next\s+(?:episode|ep\.?)|дальше)$/iu;
 const SKIP = /^(?:skip|пропустить|überspringen|saltar|omitir|pular|passer|salta)(?:\s+(?:the\s+)?(?:intro|outro|op|ed|opening|ending|credits|opening song|опенинг|эндинг|заставку|титры|вступление|introducción|abertura|encerramento|générique))?$/iu;
 
 /** Кнопки пропуска самого плеера: пока видна наша, две одинаковые рядом ни к чему. */
@@ -28,8 +30,9 @@ export class Rivals {
   private hidden = new Map<HTMLElement, string>();
 
   hide(video: HTMLVideoElement, area: DOMRect): void {
-    for (const element of Array.from(rootOf(video).querySelectorAll<HTMLElement>('button, a, [role="button"], [class*="skip" i]')).slice(0, 400)) {
-      if (this.hidden.has(element) || !SKIP.test((element.innerText ?? '').replace(/\s+/g, ' ').trim())) continue;
+    for (const element of Array.from(rootOf(video).querySelectorAll<HTMLElement>('button, a, [role="button"], [class*="skip" i], [class*="next" i]')).slice(0, 400)) {
+      const text = (element.innerText ?? '').replace(/\s+/g, ' ').trim();
+      if (this.hidden.has(element) || !(SKIP.test(text) || NEXT.test(text))) continue;
       const box = element.getBoundingClientRect();
       if (box.width < 20 || box.width > area.width / 2 || box.top < area.top + area.height / 3 || box.bottom > area.bottom + 5) continue;
       this.hidden.set(element, element.style.visibility);

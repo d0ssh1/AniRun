@@ -1,13 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { borrowEnding, cleanMarks, rawFromLiberty, endsEpisode, markAt, withEdits, type RawMark } from '../src/shared/marks';
+import { cleanMarks, endingDoubted, endingLikeNear, endingOf, settledBy, rawFromLiberty, endsEpisode, markAt, withEdits, type Mark, type RawMark } from '../src/shared/marks';
 import { joinMarks, marksFrom, spansInJson, spansInLine, spansInScript } from '../src/shared/own-marks';
 import { count, pickTranslation, sameKind, span, team, type Translation } from '../src/shared/episodes';
 import { bare, pickAnime, type CatalogAnime } from '../src/shared/catalog';
+import { Skipper } from '../src/player/skipper';
+import type { Overlay } from '../src/player/overlay';
+import type { SkipMode } from '../src/shared/settings';
 import { siteOn } from '../src/any/sites';
 import { neighbour } from '../src/any/steps';
 import { complete, isWatched, remember, resumeAt } from '../src/shared/settings';
 
+Object.assign(globalThis, { window: globalThis });
 const raw = (skipType: string, startTime: number, endTime: number, episodeLength: number): RawMark => ({ skipType, interval: { startTime, endTime }, episodeLength });
 const D = 1421.087;
 
@@ -75,12 +79,32 @@ test('сцена после титров не теряется', () => {
   assert.equal(endsEpisode(mark!, D), false);
 });
 
-test('эндинг подсказывает соседняя серия', () => {
-  const next = cleanMarks([raw('ed', 1324, 1417, 1421)], D);
-  const [mark] = borrowEnding([], next, D, D);
-  assert.equal(mark?.start, 1324);
-  assert.equal(mark?.sure, false);
-  assert.deepEqual(borrowEnding([], next, 1500, D), []);
+const near = (...starts: number[]) => starts.map((start) => ({ kind: 'ed' as const, start, end: start + 90, sure: true }));
+
+test('эндинг не отмечен: берём с соседних серий, только если они согласны', () => {
+  assert.deepEqual(endingLikeNear(near(1324, 1325, 1323), false), { kind: 'ed', start: 1325, end: 1415, sure: true }, 'трое согласны – пропускаем сами, с самого позднего начала');
+  assert.equal(endingLikeNear(near(1324), false)?.sure, false, 'один сосед – только кнопка');
+  assert.equal(endingLikeNear(near(1324, 1325), false)?.sure, false);
+  assert.equal(endingLikeNear(near(1324, 1324, 1324), true)?.sure, false, 'эндинга могло и не быть');
+  assert.equal(endingLikeNear(near(1324, 1200), false), null, 'спорят');
+  assert.equal(endingLikeNear(near(1324, 1324, 1324, 1200), false)?.start, 1324, 'один из четырёх выбивается');
+  assert.equal(endingLikeNear([], false), null);
+  assert.equal(settledBy(near(1324, 1325, 1323)), true);
+  assert.equal(settledBy(near(1324, 1325, 1200)), false);
+});
+
+test('эндинг соседа считается от конца, версия другой длины не берётся', () => {
+  const next = [raw('ed', 1324, 1417, 1423)];
+  assert.equal(Math.round(endingOf(next, 1421)?.start ?? 0), 1322);
+  assert.equal(endingOf(next, 1500), null);
+  assert.equal(endingOf([raw('mixed-ed', 1324, 1417, 1421)], 1421), null);
+});
+
+test('Bocchi, серия 1: команда озвучки отметила опенинг, а эндинг нет – сомневаемся', () => {
+  const liberty = [{ ordinal: 1, duration: 1421, opening: { start: 174, stop: 263 }, ending: { start: null, stop: null } }, { ordinal: 2, duration: 1421 }];
+  assert.equal(endingDoubted(liberty, 1), true);
+  assert.equal(endingDoubted(liberty, 2), false);
+  assert.equal(endingDoubted([], 1), false);
 });
 
 test('правки зрителя сильнее базы', () => {
@@ -146,9 +170,12 @@ test('первые секунды и самый конец не в счёт', ()
 });
 
 test('настройки прежней версии: пропуск включается, марафон остаётся как был', () => {
-  assert.deepEqual(complete({ marathon: false, opening: 'button', ending: 'button', offers: 2 }), { marathon: false, opening: 'auto', ending: 'auto', sites: {} });
-  assert.deepEqual(complete({ marathon: true, opening: 'button', ending: 'auto' }), { marathon: true, opening: 'button', ending: 'auto', sites: {} });
-  assert.deepEqual(complete(undefined), { marathon: true, opening: 'auto', ending: 'auto', sites: {} });
+  assert.deepEqual(complete({ marathon: false, opening: 'button', ending: 'button', offers: 2 }), { marathon: false, opening: 'auto', ending: 'auto', wait: 5, undo: true, resume: 'auto', sites: {} });
+  assert.deepEqual(complete({ marathon: true, opening: 'button', ending: 'auto' }), { marathon: true, opening: 'button', ending: 'auto', wait: 5, undo: true, resume: 'auto', sites: {} });
+  assert.deepEqual(complete(undefined), { marathon: true, opening: 'auto', ending: 'auto', wait: 5, undo: true, resume: 'auto', sites: {} });
+  const chosen = { marathon: true, opening: 'off', ending: 'button', wait: 0, undo: false, resume: 'ask', sites: { 'a.b': true } };
+  assert.deepEqual(complete(chosen), chosen);
+  assert.deepEqual(complete({ opening: 'x', wait: 7, resume: 'button' }), complete(undefined), 'незнакомое – как по умолчанию');
 });
 
 const FRIEREN: CatalogAnime[] = [
@@ -202,4 +229,77 @@ test('английские названия и синонимы: на запад
   ];
   assert.deepEqual([pickAnime(list, ['Wistoria: Wand and Sword'], 2, 11)?.anime.id, pickAnime(list, ['Wistoria: Wand and Sword'], null, 1)?.anime.id], [59983, 58059]);
   assert.equal(pickAnime(list, ['Wistoria: Wand and Sword'], 2, 11)?.sure, true);
+});
+
+/* Пропуск без плеера: видео и кнопки понарошку. */
+type Shown = { offer: string; note: string };
+function skipping(settings: Partial<{ wait: number; undo: boolean; opening: string; ending: string; next: { auto: boolean } | null }>, marks: Mark[]) {
+  const shown: Shown = { offer: '', note: '' };
+  const went: string[] = [];
+  const video = { currentTime: 0, paused: false, ended: false } as HTMLVideoElement;
+  let press = (): void => undefined;
+  const overlay = {
+    panelOpen: false,
+    offer: (_key: string, label: string, run: () => void) => ((shown.offer = label), (press = run)),
+    dropButton: () => (shown.offer = ''),
+    undo: (label: string) => (shown.note = label),
+    fill: () => undefined,
+  };
+  const { next } = settings;
+  const skipper = new Skipper({
+    video,
+    overlay: overlay as unknown as Overlay,
+    duration: 1420,
+    ready: true,
+    wait: settings.wait ?? 5,
+    undo: settings.undo ?? true,
+    modeOf: (kind) => ((kind === 'op' ? settings.opening : settings.ending) ?? 'auto') as SkipMode,
+    remind: () => undefined,
+    next: () => (next ? { auto: next.auto, open: (why) => void went.push(why) } : null),
+  });
+  skipper.setMarks(marks);
+  const at = (time: number): void => {
+    video.currentTime = time;
+    skipper.tick();
+  };
+  return { shown, went, video, at, press: () => press(), stop: () => skipper.cancel() };
+}
+const OP: Mark = { kind: 'op', start: 60, end: 150, sure: true };
+const ED: Mark = { kind: 'ed', start: 1320, end: 1412, sure: true };
+
+test('пропуск сразу: без кнопки и ожидания', () => {
+  const s = skipping({ wait: 0 }, [OP]);
+  s.at(59);
+  s.at(60);
+  assert.deepEqual([s.video.currentTime, s.shown], [150, { offer: '', note: 'Вернуть опенинг' }]);
+  const quiet = skipping({ wait: 0, undo: false }, [OP]);
+  quiet.at(60);
+  assert.deepEqual([quiet.video.currentTime, quiet.shown.note], [150, ''], 'кнопку «Вернуть» выключили');
+});
+
+test('«не предлагать»: ни кнопки, ни пропуска', () => {
+  const s = skipping({ opening: 'off', wait: 0 }, [OP]);
+  s.at(70);
+  assert.deepEqual([s.video.currentTime, s.shown.offer], [70, '']);
+});
+
+test('эндинг: следующая серия, а если её нет – прокрутить титры', () => {
+  const on = skipping({ wait: 0, next: { auto: true } }, [ED]);
+  on.at(1321);
+  assert.deepEqual([on.went, on.shown.offer], [['marathon'], '']);
+  const last = skipping({ wait: 0, next: null }, [ED]);
+  last.at(1321);
+  assert.deepEqual([last.video.currentTime, last.shown.note], [1412, 'Вернуть эндинг']);
+  const single = skipping({ wait: 0, next: { auto: false } }, [ED]);
+  single.at(1321);
+  assert.deepEqual([single.video.currentTime, single.shown.offer, single.went], [1321, 'Следующая серия', []], 'серии подряд выключены – решает зритель');
+  const rough = skipping({ wait: 0, next: null }, [{ ...ED, sure: false }]);
+  rough.at(1321);
+  assert.deepEqual([rough.video.currentTime, rough.shown.offer], [1321, 'Пропустить эндинг']);
+});
+
+test('сцена после эндинга: прыгаем к ней, а не к следующей серии', () => {
+  const s = skipping({ wait: 0, next: { auto: true } }, [{ ...ED, end: 1380 }]);
+  s.at(1321);
+  assert.deepEqual([s.video.currentTime, s.went], [1380, []]);
 });

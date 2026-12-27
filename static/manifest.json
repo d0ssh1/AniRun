@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AniRun – марафон и пропуск опенинга",
   "short_name": "AniRun",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Серии аниме идут подряд, опенинг и эндинг пропускаются сами. На любом сайте.",
   "minimum_chrome_version": "120",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
@@ -56,6 +56,7 @@
     "default_popup": "popup.html",
     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
   },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
   "permissions": ["storage"],
   "host_permissions": ["https://api.aniskip.com/*", "https://shikimori.io/*", "https://aniliberty.top/*"]
 }

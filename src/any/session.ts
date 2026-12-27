@@ -2,12 +2,13 @@
 import { Overlay } from '../player/overlay';
 import { Skipper, type NextUp, type SkipHost } from '../player/skipper';
 import { clock } from '../shared/episodes';
-import { cleanMarks, type Kind, type Mark } from '../shared/marks';
-import type { FoundAnime, MarkSearch, MarksRequest, MarksResponse, Pending, Status } from '../shared/messages';
+import { cleanMarks, withEnding, type Kind, type Mark } from '../shared/marks';
+import type { EndingRequest, EndingResponse, FoundAnime, MarkSearch, MarksRequest, MarksResponse, Pending, Status } from '../shared/messages';
 import { alive, remember, resumeAt, saveMemory, type SeriesMemory, type Settings, type SkipMode } from '../shared/settings';
 import { joinMarks } from '../shared/own-marks';
 import { askPlayer } from './ask-player';
 import { Float, layerParent } from './float';
+import { asksToResume, countsDown } from './own-place';
 import { covered } from './rivals';
 import { rootOf } from './roots';
 import type { Step } from './steps';
@@ -26,8 +27,18 @@ export interface Travel {
   open(episode: number, step: Step, why: Pending['why']): Promise<boolean>;
 }
 
-/** Столько ждём, не включит ли следующую серию сам сайт: иначе проскочили бы одну. */
-const SITE_TURN_MS = 1500;
+/** Столько ждём, не включит ли следующую серию сам сайт (Kodik – через две секунды): иначе проскочили бы одну. */
+const SITE_TURN_MS = 3500;
+/** Сайт отсчитывает секунды до следующей серии сам: не дождались – включаем. */
+const COUNTDOWN_MS = 20_000;
+/** Плеер с собственной памятью перематывает не сразу: Kodik – через секунду после начала. Столько серия должна проиграть. */
+const OWN_PLACE_MS = 2000;
+/** Серию ещё не запустили: столько ждём, не поставит ли место плеер, и ставим сами – рывка никто не увидит. */
+const OWN_PAUSED_MS = 1200;
+/** Сколько после нашей перемотки следим, не перемотает ли плеер ещё раз. */
+const OWN_AFTER_MS = 5000;
+/** Наше место дальше, чем у плеера, хотя бы на столько: есть смысл предложить. */
+const FURTHER_S = 45;
 /** Списки серий подгружаются не сразу и меняются редко. */
 const LOOK_MS = [0, 4000, 15_000];
 const LOOK_AGAIN_MS = 60_000;
@@ -41,11 +52,13 @@ export class Session implements SkipHost {
   private readonly skipper: Skipper;
   private readonly float: Float;
   private readonly timeline: Timeline;
-  private readonly undo: Array<() => void> = [];
+  private readonly cleanup: Array<() => void> = [];
   private marks: Mark[] = [];
   private search: MarkSearch = 'looking';
   private hasNext = false;
   private settled = false;
+  /** Решаем, с какого места продолжать: заставка из первых секунд подождёт. */
+  private placing = false;
   private savedAt = 0;
   private leaving = false;
   private stopped = false;
@@ -63,6 +76,8 @@ export class Session implements SkipHost {
     film: boolean,
     /** С какого момента плеер занят этой серией: то, что он скачал раньше, – про другую. */
     private readonly since = 0,
+    /** Плеер ещё до начала предлагал продолжить с места, которое помнит сам. */
+    private readonly ownPlace = false,
   ) {
     this.src = video.currentSrc;
     this.length = video.duration;
@@ -81,12 +96,12 @@ export class Session implements SkipHost {
     void this.loadMarks();
     for (const delay of LOOK_MS) this.later(delay, () => void this.look());
     const timer = window.setInterval(() => void this.look(), LOOK_AGAIN_MS);
-    this.undo.push(() => clearInterval(timer));
+    this.cleanup.push(() => clearInterval(timer));
   }
 
   private on(target: EventTarget, type: string, listener: () => void): void {
     target.addEventListener(type, listener);
-    this.undo.push(() => target.removeEventListener(type, listener));
+    this.cleanup.push(() => target.removeEventListener(type, listener));
   }
 
   /** Идёт ли всё ещё та же серия. */
@@ -96,29 +111,68 @@ export class Session implements SkipHost {
 
   private later(ms: number, run: () => void): void {
     const timer = window.setTimeout(run, ms);
-    this.undo.push(() => clearTimeout(timer));
+    this.cleanup.push(() => clearTimeout(timer));
   }
 
   /* ---------------------------------- начало ---------------------------------- */
 
   private async begin(arrived: Pending | null, film: boolean): Promise<void> {
     const { video, playing } = this;
-    const from = arrived?.why === 'marathon' ? 0 : resumeAt(this.memory.seen[playing.episode]);
+    const from = arrived?.why === 'marathon' || this.settings.resume === 'off' ? 0 : resumeAt(this.memory.seen[playing.episode]);
+    this.placing = from > 0;
     if (arrived) {
       this.say(`${playing.episode} серия${film ? ' – Esc закроет полный экран' : ''}`);
       await this.adBreak();
       if (this.stopped) return;
       if (video.paused) await video.play().catch(() => this.overlay.say('Нажмите на видео, чтобы продолжить', undefined, 0));
     }
-    // Сайт и сам может помнить место – даём ему секунду.
-    if (from) await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (this.stopped || !this.same) return;
-    if (from && video.currentTime < 5) {
+    if (from) await this.resume(from);
+    this.placing = false;
+    if (!this.stopped && this.same) this.settled = true;
+  }
+
+  /**
+   * Продолжить с запомненного места. Плеер может помнить своё: тогда уступаем ему и только предлагаем наше, если оно дальше.
+   * Перематываем не больше одного раза.
+   */
+  private async resume(from: number): Promise<void> {
+    const { video } = this;
+    const go = (): void => {
       video.currentTime = from;
       this.skipper.moved(from);
-      this.say(`Продолжаем с ${clock(from)}`, { label: 'С начала', run: () => void (video.currentTime = 0) }, 10_000);
+    };
+    const moved = await this.movedItself();
+    if (this.stopped || !this.same) return;
+    const taken = moved || this.ownPlace || asksToResume(document);
+    if (taken || this.settings.resume === 'ask') {
+      if (from > video.currentTime + FURTHER_S) this.say(`Вы смотрели до ${clock(from)}`, { label: 'Продолжить', run: go }, 15_000);
+      return;
     }
-    this.settled = true;
+    go();
+    this.say(`Продолжаем с ${clock(from)}`, { label: 'С начала', run: () => void (video.currentTime = 0) }, 10_000);
+    // Плеер всё-таки перемотал после нас: не спорим, но и врать, что продолжаем отсюда, больше нельзя.
+    let started = video.paused ? 0 : performance.now();
+    this.on(video, 'playing', () => (started ||= performance.now()));
+    this.on(video, 'seeking', () => {
+      if ((!started || performance.now() - started < OWN_AFTER_MS) && Math.abs(video.currentTime - from) > 15) this.overlay.hush();
+    });
+  }
+
+  /** Дать серии поиграть и посмотреть, не сменит ли место сам плеер или зритель. */
+  private async movedItself(): Promise<boolean> {
+    const { video } = this;
+    let last = video.currentTime;
+    if (last >= 5) return true;
+    for (let played = 0, waited = 0; played < OWN_PLACE_MS && waited < OWN_PAUSED_MS; ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (this.stopped || !this.same) return false;
+      const now = video.currentTime;
+      if (Math.abs(now - last) > 3) return true;
+      last = now;
+      if (video.paused && !played) waited += 100;
+      else if (!video.paused && !video.seeking && this.ready) played += 100;
+    }
+    return false;
   }
 
   /** Перед серией бывает реклама – другое видео поверх нашего. Серию под ней не запускаем. */
@@ -152,7 +206,9 @@ export class Session implements SkipHost {
       show();
       if (own.length) break;
     }
-    this.search = await asked;
+    const answered = await asked;
+    if (answered === 'done' && !this.marks.some(({ kind }) => kind === 'ed')) await this.nearEnding();
+    this.search = answered;
     if (this.search === 'done' && !this.marks.length && this.playing.anime?.sure) await this.tellNone();
   }
 
@@ -197,6 +253,16 @@ export class Session implements SkipHost {
     return 'failed';
   }
 
+  /** Эндинг не отметил никто: смотрим, где он у соседних серий. */
+  private async nearEnding(): Promise<void> {
+    const { anime, episode } = this.playing;
+    if (!anime || !Number.isInteger(episode) || !alive()) return;
+    const request: EndingRequest = { type: 'anirun:ending', malId: anime.malId, titles: [anime.title, anime.name], episode, duration: this.duration };
+    const response = (await chrome.runtime.sendMessage(request).catch(() => null)) as EndingResponse | null;
+    const ending = response?.ending;
+    if (ending) this.useMarks(withEnding(this.marks, { ...ending, sure: ending.sure && anime.sure }));
+  }
+
   private useMarks(marks: Mark[]): void {
     // То же самое второй раз отменило бы выбор зрителя.
     if (this.stopped || !this.same || JSON.stringify(marks) === JSON.stringify(this.marks)) return;
@@ -218,12 +284,21 @@ export class Session implements SkipHost {
 
   get ready(): boolean {
     // Под рекламой заливки не видно: отказаться от пропуска было бы нельзя.
-    return this.video.readyState >= 3 && !covered(this.video);
+    return this.same && this.video.readyState >= 3 && !covered(this.video);
+  }
+
+  get wait(): number {
+    return this.settings.wait;
+  }
+
+  get undo(): boolean {
+    return this.settings.undo;
   }
 
   modeOf(kind: Kind): SkipMode {
-    if (kind === 'recap' || this.memory.watch[kind]) return 'button';
-    return kind === 'op' ? this.settings.opening : this.settings.ending;
+    if (kind === 'recap') return 'button';
+    const mode = kind === 'op' ? this.settings.opening : this.settings.ending;
+    return mode === 'auto' && this.memory.watch[kind] ? 'button' : mode;
   }
 
   remind(kind: Kind, watch: boolean): void {
@@ -238,7 +313,7 @@ export class Session implements SkipHost {
   }
 
   private tick(): void {
-    if (this.stopped || this.leaving || !this.same) return;
+    if (this.stopped || this.leaving || this.placing || !this.same) return;
     const before = this.overlay.busy;
     this.skipper.tick();
     // Слой переставляется, только пока на нём что-то есть: появилось – ставим сразу.
@@ -254,6 +329,13 @@ export class Session implements SkipHost {
     });
   }
 
+  /** Зритель забыл все «Смотреть опенинг» в настройках. */
+  forget(): void {
+    this.skipper.reconsider(() => {
+      this.memory.watch = {};
+    });
+  }
+
   /* ---------------------------------- переходы ---------------------------------- */
 
   private async finish(): Promise<void> {
@@ -261,15 +343,19 @@ export class Session implements SkipHost {
     this.skipper.cancel();
     this.store(true);
     if (!this.settings.marathon) return;
-    await new Promise((resolve) => setTimeout(resolve, SITE_TURN_MS));
-    // Сайт переключил сам: новое видео уже идёт.
-    if (this.stopped || !this.video.ended || !this.same) return;
+    const started = performance.now();
+    while (performance.now() - started < (countsDown(document) ? COUNTDOWN_MS : SITE_TURN_MS)) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      // Сайт переключил сам или зритель отмотал назад.
+      if (this.stopped || this.leaving || !this.video.ended || !this.same) return;
+    }
     await this.look();
     if (this.hasNext) void this.go(1, 'marathon');
   }
 
   async go(step: Step, why: Pending['why']): Promise<void> {
-    if (this.leaving || this.stopped) return;
+    // Плеер только что сменил серию сам: ещё один шаг перескочил бы через неё.
+    if (this.leaving || this.stopped || !this.same) return;
     this.leaving = true;
     this.skipper.cancel();
     this.store(this.duration > 0 && this.video.currentTime >= this.skipper.turnsAt() - 1);
@@ -309,7 +395,7 @@ export class Session implements SkipHost {
     if (keep) this.store(false);
     this.stopped = true;
     this.skipper.cancel();
-    for (const undo of this.undo.splice(0)) undo();
+    for (const undo of this.cleanup.splice(0)) undo();
     this.float.remove();
     this.timeline.remove();
     this.overlay.remove();

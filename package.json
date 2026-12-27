@@ -1,7 +1,7 @@
 {
   "name": "anirun",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Chrome MV3: марафон серий без разрывов и пропуск опенинга с эндингом.",
   "scripts": {

@@ -8,8 +8,8 @@ import { Overlay, type PanelActions, type PanelState } from './player/overlay';
 import { Seat, wait } from './player/seat';
 import { Skipper, type NextUp, type SkipHost } from './player/skipper';
 import { clock, count, pickTranslation, span, type Episode, type Translation } from './shared/episodes';
-import { borrowEnding, cleanMarks, withEdits, type Kind, type Mark, type RawMark } from './shared/marks';
-import type { MarkSearch, MarksRequest, MarksResponse, Status } from './shared/messages';
+import { cleanMarks, withEdits, withEnding, type Kind, type Mark, type RawMark } from './shared/marks';
+import type { EndingRequest, EndingResponse, MarkSearch, MarksRequest, MarksResponse, Status } from './shared/messages';
 import { isWatched, remember, resumeAt, saveMemory, saveSettings, type SeriesMemory, type Settings, type SkipMode } from './shared/settings';
 import { embedUrl, loadTranslations, turnPage, type Series } from './site/anime365';
 
@@ -93,8 +93,10 @@ export class Marathon implements SkipHost {
   private async resume(): Promise<void> {
     const { seat, episode } = this;
     const { video } = seat;
-    const from = resumeAt(this.memory.seen[episode.id]);
-    if (from && !seat.inParts) {
+    const { resume } = this.settings;
+    const from = resume === 'off' ? 0 : resumeAt(this.memory.seen[episode.id]);
+    if (from && resume === 'ask' && !seat.inParts) this.askToResume(from);
+    else if (from && !seat.inParts) {
       if (video.readyState < 1) await new Promise((resolve) => video.addEventListener('loadedmetadata', resolve, { once: true }));
       if (this.stopped || this.seat !== seat) return;
       // Успели перемотать сами – не спорим.
@@ -105,6 +107,16 @@ export class Marathon implements SkipHost {
       }
     }
     this.settled = true;
+  }
+
+  /** Место помним, но перематывать без спроса не велели. */
+  private askToResume(from: number, before = 'Вы'): void {
+    const { video } = this.seat;
+    const run = (): void => {
+      video.currentTime = from;
+      this.skipper.moved(from);
+    };
+    this.overlay.say(`${before} смотрели до ${clock(from)}`, { label: 'Продолжить', run }, 15_000);
   }
 
   /** Подключиться к плееру в текущем фрейме. */
@@ -177,14 +189,19 @@ export class Marathon implements SkipHost {
     }
     const { duration } = seat;
     let marks = cleanMarks(await this.ask(episode.number, duration), duration);
-    if (!marks.some((mark) => mark.kind === 'ed')) {
-      const neighbour = this.following ?? this.series.episodes[this.index - 1];
-      if (neighbour) marks = borrowEnding(marks, cleanMarks(await this.ask(neighbour.number, duration), duration), duration, duration);
-    }
+    if (!marks.some((mark) => mark.kind === 'ed')) marks = withEnding(marks, await this.nearEnding(episode.number, duration));
     if (this.seat !== seat || this.stopped) return;
     this.known = marks;
     if (this.search === 'looking') this.search = 'done';
     this.applyMarks();
+  }
+
+  /** Эндинг не отметил никто: смотрим, где он у соседних серий. */
+  private async nearEnding(number: number, duration: number): Promise<Mark | null> {
+    if (!this.series.malId || !Number.isInteger(number) || this.search === 'failed') return null;
+    const request: EndingRequest = { type: 'anirun:ending', malId: this.series.malId, titles: this.series.names, episode: number, duration };
+    const response = (await chrome.runtime.sendMessage(request).catch(() => null)) as EndingResponse | null;
+    return response?.ending ?? null;
   }
 
   private async ask(number: number, duration: number): Promise<RawMark[]> {
@@ -227,8 +244,9 @@ export class Marathon implements SkipHost {
   /** Настройка для всех аниме, поправленная выбором в этом. */
   modeOf(kind: Kind): SkipMode {
     // Пересказ – часть серии, а не заставка: его пропускают только сами.
-    if (kind === 'recap' || this.memory.watch[kind]) return 'button';
-    return kind === 'op' ? this.settings.opening : this.settings.ending;
+    if (kind === 'recap') return 'button';
+    const mode = kind === 'op' ? this.settings.opening : this.settings.ending;
+    return mode === 'auto' && this.memory.watch[kind] ? 'button' : mode;
   }
 
   /** Последний выбор зрителя действует и в следующих сериях этого аниме. */
@@ -243,6 +261,14 @@ export class Marathon implements SkipHost {
 
   get video(): HTMLVideoElement {
     return this.seat.video;
+  }
+
+  get wait(): number {
+    return this.settings.wait;
+  }
+
+  get undo(): boolean {
+    return this.settings.undo;
   }
 
   get duration(): number {
@@ -272,6 +298,8 @@ export class Marathon implements SkipHost {
     this.skipper.cancel();
     this.store(true);
     const next = this.following;
+    // Эндинг последней серии пропустили только что: возможность вернуть важнее, чем слова о конце.
+    if (!next && this.overlay.undoing) return;
     if (!next) this.overlay.say(this.series.episodes.length > 1 ? 'Это была последняя серия' : 'Конец', undefined, 0);
     else if (this.goesOn) void this.go(next, 'marathon');
     else if (this.settings.marathon) this.overlay.say(`Марафон остановлен после ${this.episode.number} серии`, { label: 'Смотреть дальше', run: () => void this.go(next, 'viewer') }, 0);
@@ -334,7 +362,7 @@ export class Marathon implements SkipHost {
         this.overlay.say(`Не удалось загрузить: ${target.name}`, { label: 'Ещё раз', run: () => void this.go(target, why) }, 0);
         return;
       }
-      const from = why === 'viewer' ? resumeAt(this.memory.seen[target.id]) : 0;
+      const from = why === 'viewer' && this.settings.resume === 'auto' ? resumeAt(this.memory.seen[target.id]) : 0;
       if (from) seat.video.currentTime = from;
       for (let waited = 0; !seat.ready && waited < 15_000; waited += 100) await wait(100);
       await seat.unfold();
@@ -378,6 +406,7 @@ export class Marathon implements SkipHost {
     seat.video.play().catch(() => this.overlay.say('Нажмите на видео, чтобы продолжить', undefined, 0));
     if (!same) this.overlay.say(`${episode.name} – ${translation.authors || 'другой перевод'}: у ${teamBefore || 'прежней команды'} её нет`, undefined, 9000);
     else if (from) this.overlay.say(`${episode.name} с ${clock(from)}`, { label: 'С начала', run: () => void (seat.video.currentTime = 0) });
+    else if (why === 'viewer' && this.settings.resume === 'ask' && resumeAt(this.memory.seen[episode.id])) this.askToResume(resumeAt(this.memory.seen[episode.id]), `${episode.name}: вы`);
     else if (why === 'viewer') this.overlay.say(episode.name, { label: `Вернуться к ${before.episode.number}`, run: () => void this.go(before.episode, 'viewer') });
     else this.overlay.say(episode.name, undefined, 3000);
     void turnPage(translation).catch(() => undefined);
@@ -455,6 +484,13 @@ export class Marathon implements SkipHost {
     });
     this.overlay.update();
     if (settings.marathon) void this.find();
+  }
+
+  /** Зритель забыл все «Смотреть опенинг» в настройках. */
+  forget(): void {
+    this.skipper.reconsider(() => {
+      this.memory.watch = {};
+    });
   }
 
   /* ------------------------------------- память ------------------------------------- */

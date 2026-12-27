@@ -16,8 +16,8 @@ export class Seat {
   readonly chip: HTMLButtonElement;
   readonly nextButton: HTMLButtonElement;
   private marksRow: HTMLElement;
-  /** Границы меток поверх пройденного: опенинг закрашен, но видно, где он был. */
-  private edgesRow: HTMLElement;
+  /** Те же метки темнее и поверх пройденного: видно, где был опенинг. */
+  private passedRow: HTMLElement;
   private undo: Array<() => void> = [];
 
   private constructor(readonly frame: HTMLIFrameElement, doc: Document, player: HTMLElement, video: HTMLVideoElement) {
@@ -47,9 +47,10 @@ export class Seat {
     const holder = player.querySelector('.vjs-progress-holder');
     const played = holder?.querySelector('.vjs-play-progress');
     played?.before(this.marksRow);
-    this.edgesRow = doc.createElement('div');
-    this.edgesRow.className = 'anirun-marks is-edges';
-    played?.after(this.edgesRow);
+    this.passedRow = doc.createElement('div');
+    this.passedRow.className = 'anirun-marks is-passed';
+    played?.after(this.passedRow);
+    for (const type of ['timeupdate', 'seeking', 'seeked']) this.on(video, type, () => this.passed());
   }
 
   /** Плеер собирается скриптами сайта уже после загрузки фрейма – ждём его. */
@@ -114,6 +115,11 @@ export class Seat {
     this.undo.push(() => target.removeEventListener(type, listener as EventListener, capture));
   }
 
+  private passed(): void {
+    const { duration } = this;
+    if (duration > 0) this.passedRow.style.setProperty('--passed', `${(this.video.currentTime / duration) * 100}%`);
+  }
+
   setMarks(marks: Mark[]): void {
     const { duration } = this;
     const pieces = (): HTMLElement[] =>
@@ -124,7 +130,8 @@ export class Seat {
         return piece;
       });
     this.marksRow.replaceChildren(...pieces());
-    this.edgesRow.replaceChildren(...pieces());
+    this.passedRow.replaceChildren(...pieces());
+    this.passed();
   }
 
   /** Полный экран раскрывает общий контейнер, сам плеер об этом не знает – говорим ему классом. */
@@ -161,7 +168,7 @@ export class Seat {
     this.chip.remove();
     this.nextButton.remove();
     this.marksRow.remove();
-    this.edgesRow.remove();
+    this.passedRow.remove();
   }
 }
 

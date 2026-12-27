@@ -1,17 +1,26 @@
 import type { Edits, Kind } from './marks';
 
-/** Как пропускать опенинг или эндинг: само или по кнопке. */
-export type SkipMode = 'auto' | 'button';
+/** Как пропускать опенинг или эндинг: само, по кнопке или совсем не предлагать. */
+export type SkipMode = 'auto' | 'button' | 'off';
+/** Серию открыли снова: продолжить самим, спросить или начинать сначала. */
+export type ResumeMode = 'auto' | 'ask' | 'off';
+/** Сколько секунд заливается кнопка перед пропуском; 0 – пропускаем сразу. */
+export const WAITS = [0, 2, 3, 5, 10] as const;
+export type Wait = (typeof WAITS)[number];
 
 export interface Settings {
   marathon: boolean;
   opening: SkipMode;
   ending: SkipMode;
+  wait: Wait;
+  /** Предлагать ли после пропуска вернуться. */
+  undo: boolean;
+  resume: ResumeMode;
   /** Где работать, если зритель решил сам: true – включить, false – не трогать. Остальное – по виду сайта. */
   sites: Record<string, boolean>;
 }
 
-export const DEFAULTS: Settings = { marathon: true, opening: 'auto', ending: 'auto', sites: {} };
+export const DEFAULTS: Settings = { marathon: true, opening: 'auto', ending: 'auto', wait: 5, undo: true, resume: 'auto', sites: {} };
 
 const KEY = 'settings';
 
@@ -23,8 +32,17 @@ export function complete(stored: unknown): Settings {
   const known = (stored ?? {}) as Partial<Settings> & { offers?: number };
   const marathon = known.marathon ?? DEFAULTS.marathon;
   if ('offers' in known) return { ...DEFAULTS, marathon };
-  const mode = (value: SkipMode | undefined): SkipMode => (value === undefined || value === 'auto' ? 'auto' : 'button');
-  return { marathon, opening: mode(known.opening), ending: mode(known.ending), sites: known.sites ?? {} };
+  const one = <T>(value: T | undefined, allowed: readonly T[], otherwise: T): T => (value !== undefined && allowed.includes(value) ? value : otherwise);
+  const modes = ['auto', 'button', 'off'] as const;
+  return {
+    marathon,
+    opening: one(known.opening, modes, DEFAULTS.opening),
+    ending: one(known.ending, modes, DEFAULTS.ending),
+    wait: one(known.wait, WAITS, DEFAULTS.wait),
+    undo: known.undo ?? DEFAULTS.undo,
+    resume: one(known.resume, ['auto', 'ask', 'off'], DEFAULTS.resume),
+    sites: known.sites ?? {},
+  };
 }
 
 /**
@@ -82,6 +100,27 @@ export async function loadMemory(series: number | string): Promise<SeriesMemory>
 export async function saveMemory(series: number | string, memory: SeriesMemory): Promise<void> {
   if (!alive()) return;
   await chrome.storage.local.set({ [memoryKey(series)]: memory });
+}
+
+/** Когда зритель забыл все «Смотреть опенинг»: открытым сериям об этом тоже надо узнать. */
+const FORGOTTEN = 'forgotten';
+
+const chosen = ([key, memory]: [string, unknown]): boolean => key.startsWith('series:') && Object.keys((memory as Partial<SeriesMemory>).watch ?? {}).length > 0;
+
+/** В скольких аниме решили смотреть опенинг или эндинг. */
+export async function countWatched(): Promise<number> {
+  return Object.entries(await chrome.storage.local.get(null)).filter(chosen).length;
+}
+
+export async function forgetWatched(): Promise<void> {
+  const known = Object.entries(await chrome.storage.local.get(null)).filter(chosen);
+  await chrome.storage.local.set({ ...Object.fromEntries(known.map(([key, memory]) => [key, { ...(memory as SeriesMemory), watch: {} }])), [FORGOTTEN]: Date.now() });
+}
+
+export function onForgotten(listener: () => void): void {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[FORGOTTEN]) listener();
+  });
 }
 
 /** Сайт считает серию просмотренной за пять минут до конца; короткую – после 60%. */

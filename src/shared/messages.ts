@@ -13,6 +13,14 @@ export interface MarksRequest {
 /** later – одна из баз ещё не ответила: стоит спросить снова. */
 export type MarksResponse = { marks: RawMark[]; later: boolean } | { error: string };
 
+/** Эндинг в базах не нашёлся: где он у соседних серий. */
+export interface EndingRequest extends Omit<MarksRequest, 'type'> {
+  type: 'anirun:ending';
+}
+export interface EndingResponse {
+  ending: Mark | null;
+}
+
 /** Что это за аниме: названия со страницы – в номер MyAnimeList. */
 export interface FindRequest {
   type: 'anirun:find';

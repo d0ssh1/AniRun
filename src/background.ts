@@ -1,6 +1,6 @@
 import { bare, pickAnime, type CatalogAnime } from './shared/catalog';
-import { rawFromLiberty, type LibertyEpisode, type RawMark } from './shared/marks';
-import type { FilmNotice, FindRequest, FoundAnime, MarksRequest, MarksResponse, Pending, TabRequest, TopRequest } from './shared/messages';
+import { endingDoubted, endingLikeNear, endingOf, NEAR, rawFromLiberty, settledBy, type LibertyEpisode, type Mark, type RawMark } from './shared/marks';
+import type { EndingRequest, EndingResponse, FilmNotice, FindRequest, FoundAnime, MarksRequest, MarksResponse, Pending, TabRequest, TopRequest } from './shared/messages';
 
 const API = 'https://api.aniskip.com/v2/skip-times';
 const TYPES = ['op', 'ed', 'mixed-op', 'mixed-ed', 'recap'];
@@ -93,6 +93,35 @@ async function marks({ malId, titles, episode, duration }: MarksRequest): Promis
   return { marks: [...ready], later: answered < bases.length };
 }
 
+/** Эндинг по соседним сериям: сначала вся серия из AniLiberty одним ответом, потом AniSkip, пока трое не сойдутся. */
+async function ending({ malId, titles, episode, duration }: EndingRequest): Promise<EndingResponse> {
+  const key = `ending:${malId}:${episode}:${Math.round(duration)}`;
+  const cached = (await chrome.storage.local.get(key))[key] as { at: number; ending: Mark | null } | undefined;
+  if (cached && Date.now() - cached.at < (cached.ending ? KEEP.found : KEEP.empty)) return { ending: cached.ending };
+  let failed = false;
+  const liberty = await libertyEpisodes(malId, titles, episode).catch((): LibertyEpisode[] => {
+    failed = true;
+    return [];
+  });
+  const found = new Map<number, Mark>();
+  const near = NEAR.map((shift) => episode + shift).filter((number) => number > 0);
+  const add = (number: number, raw: RawMark[]): void => {
+    const mark = endingOf(raw, duration);
+    if (mark) found.set(number, mark);
+  };
+  for (const number of near) add(number, rawFromLiberty(liberty, number));
+  for (const number of near) {
+    if (found.has(number) || settledBy([...found.values()])) continue;
+    add(number, await ask(malId, number, duration).catch((): RawMark[] => {
+      failed = true;
+      return [];
+    }));
+  }
+  const mark = endingLikeNear([...found.values()], endingDoubted(liberty, episode));
+  if (!failed) await chrome.storage.local.set({ [key]: { at: Date.now(), ending: mark } });
+  return { ending: mark };
+}
+
 /* ------------------------------ какое это аниме ------------------------------ */
 
 const CATALOG = 'https://shikimori.io/api/graphql';
@@ -183,8 +212,9 @@ chrome.tabs.onUpdated.addListener((tabId, { status }) => {
 
 /* ----------------------------------- просьбы ----------------------------------- */
 
-async function answer(message: MarksRequest | FindRequest | TopRequest | TabRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
+async function answer(message: MarksRequest | EndingRequest | FindRequest | TopRequest | TabRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
   if (message.type === 'anirun:marks') return marks(message).catch((error: unknown): MarksResponse => ({ error: String(error) }));
+  if (message.type === 'anirun:ending') return ending(message).catch((): EndingResponse => ({ ending: null }));
   if (message.type === 'anirun:find') return find(message);
   const { tab } = sender;
   if (tab?.id === undefined) return null;

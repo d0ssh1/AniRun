@@ -6,9 +6,6 @@ import { endsEpisode, markAt, type Kind, type Mark } from '../shared/marks';
 import type { SkipMode } from '../shared/settings';
 import { KIND_NAME, type Overlay } from './overlay';
 
-/** Сколько заливается кнопка, прежде чем сработать самой: успеть заметить и отказаться. */
-const FILL_MS = 5000;
-
 export interface NextUp {
   /** Серии идут подряд: на эндинге включаем её сами. */
   auto: boolean;
@@ -23,6 +20,10 @@ export interface SkipHost {
   readonly duration: number;
   /** Видео не ждёт загрузки. */
   readonly ready: boolean;
+  /** Сколько секунд заливается кнопка, прежде чем сработать самой; 0 – сразу. */
+  readonly wait: number;
+  /** Предлагать ли вернуться после пропуска. */
+  readonly undo: boolean;
   modeOf(kind: Kind): SkipMode;
   /** Запомнить выбор «смотреть» или «пропускать» для этого аниме. */
   remind(kind: Kind, watch: boolean): void;
@@ -62,7 +63,7 @@ export class Skipper {
     if (mark !== this.active) {
       this.active = mark;
       if (!mark) this.cancel();
-      else if (forward) this.skipItself(mark);
+      else if (forward && this.skipItself(mark)) return;
     }
     this.offer();
   }
@@ -83,7 +84,7 @@ export class Skipper {
     this.cancel();
     const changed = mark !== null && before !== this.host.modeOf(mark.kind);
     if (mark && changed) this.kept.delete(mark.kind);
-    if (mark && (counting || changed)) this.skipItself(mark);
+    if (mark && (counting || changed) && this.skipItself(mark)) return;
     this.offer();
   }
 
@@ -91,29 +92,31 @@ export class Skipper {
   offer(): void {
     if (this.counting) return;
     const { duration, video, overlay } = this.host;
-    const mark = this.active;
     const next = this.host.next();
+    const mark = this.active && this.host.modeOf(this.active.kind) !== 'off' ? this.active : null;
+    if (mark && next && endsEpisode(mark, duration)) {
+      overlay.offer('next', 'Следующая серия', () => {
+        this.host.remind(mark.kind, false);
+        next.open('viewer');
+      });
+      return;
+    }
+    // Дальше идти некуда или не знаем как: проматываем титры, а что после них, решит плеер.
     if (mark) {
-      if (!endsEpisode(mark, duration)) {
-        overlay.offer(`skip-${mark.kind}`, `Пропустить ${KIND_NAME[mark.kind].toLowerCase()}`, () => this.skip(mark, 'viewer'));
-        return;
-      }
-      if (next) {
-        overlay.offer('next', 'Следующая серия', () => {
-          this.host.remind(mark.kind, false);
-          next.open('viewer');
-        });
-        return;
-      }
+      overlay.offer(`skip-${mark.kind}`, `Пропустить ${KIND_NAME[mark.kind].toLowerCase()}`, () => this.skip(mark, 'viewer'));
+      return;
     }
     if (next && !next.auto && duration > 0 && video.currentTime > duration - 12) overlay.offer('next', 'Следующая серия', () => next.open('viewer'));
     else overlay.dropButton();
   }
 
-  /** Пропустить без нажатий, если так настроено, метке можно верить и зритель не просил её оставить. */
-  private skipItself(mark: Mark): void {
-    if (!mark.sure || this.host.modeOf(mark.kind) !== 'auto' || this.kept.has(mark.kind)) return;
-    if (!endsEpisode(mark, this.host.duration) || this.host.next()?.auto) this.fill(mark);
+  /** Пропустить без нажатий, если так настроено, метке можно верить и зритель не просил её оставить. true – уже пропустили. */
+  private skipItself(mark: Mark): boolean {
+    if (!mark.sure || this.host.modeOf(mark.kind) !== 'auto' || this.kept.has(mark.kind)) return false;
+    const next = this.host.next();
+    // Серии подряд выключены: после эндинга зритель решает сам.
+    if (!endsEpisode(mark, this.host.duration) || !next || next.auto) return this.fill(mark);
+    return false;
   }
 
   /** @param why нажал зритель или дошла заливка. */
@@ -125,18 +128,22 @@ export class Skipper {
     this.last = mark.end;
     video.currentTime = mark.end;
     overlay.dropButton();
+    if (!this.host.undo) return;
     overlay.undo(`Вернуть ${KIND_NAME[mark.kind].toLowerCase()}`, () => {
       this.kept.add(mark.kind);
       // Пропустили не они, а мы, и зря: в следующих сериях только предложим.
       if (why === 'fill') this.host.remind(mark.kind, true);
+      const over = video.ended;
       video.currentTime = from;
+      if (over) void video.play().catch(() => undefined);
     });
   }
 
-  /** Кнопка заливается и срабатывает сама. Рядом – отказ. */
-  private fill(mark: Mark): void {
+  /** Кнопка заливается и срабатывает сама. Рядом – отказ. true – ждать не велели, пропустили сразу. */
+  private fill(mark: Mark): boolean {
     const { video, duration, overlay } = this.host;
     const next = endsEpisode(mark, duration) ? this.host.next() : null;
+    const wait = this.host.wait * 1000;
     const name = KIND_NAME[mark.kind].toLowerCase();
     next?.prepare?.();
     const act = (why: 'viewer' | 'fill'): void => {
@@ -154,15 +161,21 @@ export class Skipper {
         this.offer();
       },
     };
-    overlay.offer(`fill-${mark.kind}`, next ? 'Следующая серия' : `Пропустить ${name}`, () => act('viewer'), decline);
+    // Под открытой картой серий заливки не видно – ждём, пока её закроют.
+    const watching = (): boolean => !video.paused && this.host.ready && !overlay.panelOpen;
+    if (!wait && watching()) {
+      act('fill');
+      return true;
+    }
+    if (wait) overlay.offer(`fill-${mark.kind}`, next ? 'Следующая серия' : `Пропустить ${name}`, () => act('viewer'), decline);
     let passed = 0;
     this.counting = window.setInterval(() => {
-      // Под открытой картой серий заливки не видно – ждём, пока её закроют.
-      if (video.paused || !this.host.ready || overlay.panelOpen) return;
+      if (!watching()) return;
       passed += 100;
-      overlay.fill(passed / FILL_MS);
-      if (passed >= FILL_MS) act('fill');
+      if (wait) overlay.fill(passed / wait);
+      if (passed >= wait) act('fill');
     }, 100);
+    return false;
   }
 
   cancel(): void {

@@ -1,0 +1,207 @@
+body {
+  margin: 0;
+  background: #0b0d12;
+  color: var(--text);
+  font: 400 14px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 40px 20px 48px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+h2 {
+  margin-bottom: 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Пример: кусочек плеера. */
+.example {
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.frame {
+  position: relative;
+  height: 136px;
+  background: #1a1f2b;
+}
+.caption {
+  position: absolute;
+  top: 10px;
+  left: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.again {
+  position: absolute;
+  right: 24px;
+  bottom: 16px;
+  height: 36px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.again:hover {
+  color: var(--text);
+}
+.track {
+  position: relative;
+  height: 8px;
+  background: #323a4c;
+}
+.track :is(.played, i) {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+.played {
+  left: 0;
+  width: 100%;
+  background: var(--yellow);
+  clip-path: inset(0 calc(100% - var(--at, 0%)) 0 0);
+}
+.track i {
+  background: #8ab4ff;
+  box-shadow: -2px 0 0 var(--bg), 2px 0 0 var(--bg);
+}
+.track .played i {
+  background: #5b7fc4;
+}
+
+.group {
+  margin-top: 32px;
+}
+.row {
+  min-height: 48px;
+}
+.group > .row + .row,
+.hint + .row,
+.site + .site {
+  border-top: 1px solid var(--raised);
+}
+.hint {
+  padding-bottom: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.segments {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--raised);
+}
+.segments label {
+  position: relative;
+  cursor: pointer;
+}
+.segments input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  appearance: none;
+  cursor: pointer;
+}
+.segments input:focus-visible {
+  border-radius: 4px;
+}
+.segments span {
+  display: block;
+  min-width: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 30px;
+  text-align: center;
+  white-space: nowrap;
+}
+.segments label:hover span {
+  color: var(--text);
+}
+.segments input:checked + span {
+  background: #4b5468;
+  color: #fff;
+  font-weight: 600;
+}
+.is-idle .segments input:checked + span {
+  background: var(--line);
+  color: var(--soft);
+}
+.is-idle > span {
+  color: var(--muted);
+}
+.word {
+  flex: none;
+  padding: 6px 0;
+  color: var(--soft);
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: var(--on);
+  text-underline-offset: 3px;
+}
+.word:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+/* «Забыть» стоит между именем и выключателем, а нажимается по-прежнему вся строка. */
+.site {
+  position: relative;
+}
+.site .row {
+  gap: 104px;
+  overflow-wrap: anywhere;
+}
+.site .word {
+  position: absolute;
+  right: 52px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 40px;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .row:has(.segments) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px 0;
+  }
+  .segments label {
+    flex: 1;
+  }
+  .segments span {
+    padding: 0 4px;
+  }
+}
+/* В режиме высокой контрастности фон пропадает, а выбор держится на нём. */
+@media (forced-colors: active) {
+  .segments input:checked + span,
+  .toggle:checked {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

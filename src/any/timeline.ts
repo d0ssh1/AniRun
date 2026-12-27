@@ -21,8 +21,13 @@ interface Track {
 
 /** На линии тоньше этой голубое теряется на светлом кадре: даём тёмный край. */
 const THIN = 4;
-/** Ручка ползунка: под ней метку не рисуем. */
+/** Ручка системного ползунка: измерить её нельзя. */
 const KNOB = 8;
+/** Ручки нет: тонкая граница между просмотренным и нет. */
+const EDGE = 1;
+/** Впереди и на уже просмотренном: видно и метку, и докуда дошли. */
+const AHEAD = '#8ab4ff';
+const PASSED = '#5b7fc4';
 
 const near = (a: number, b: number, by: number): boolean => Math.abs(a - b) <= by;
 
@@ -72,6 +77,22 @@ function lineOf(rail: Element, across: DOMRect): { top: number; height: number }
   return { top: across.top + across.height / 2 - 2, height: 4 };
 }
 
+/** Сколько места оставить под ручку плеера: многие показывают её только под мышью, поэтому смотрим каждый раз. */
+function knobAt(rail: Element, played: Element, x: number, line: { top: number; height: number }): number {
+  const round = (width: number, height: number): boolean => width >= 8 && width <= 24 && Math.abs(width - height) <= 4 && height > line.height + 2;
+  for (const pseudo of ['::before', '::after']) {
+    const { content, width, height, opacity, display } = getComputedStyle(played, pseudo);
+    if (content !== 'none' && content !== 'normal' && display !== 'none' && Number(opacity) > 0.3 && round(parseFloat(width), parseFloat(height))) return parseFloat(width) / 2 + EDGE;
+  }
+  for (const element of Array.from((rail.parentElement ?? rail).querySelectorAll('*')).slice(0, 200)) {
+    if (element.closest('anirun-marks')) continue;
+    const box = element.getBoundingClientRect();
+    if (!round(box.width, box.height) || !near(box.left + box.width / 2, x, 6) || !near(box.top + box.height / 2, line.top + line.height / 2, 4)) continue;
+    if (element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return box.width / 2 + EDGE;
+  }
+  return EDGE;
+}
+
 export class Timeline {
   private readonly row: HTMLElement;
   private track: Track | null = null;
@@ -92,7 +113,7 @@ export class Timeline {
     this.row.replaceChildren(
       ...this.marks.map((mark) => {
         const piece = this.video.ownerDocument.createElement('i');
-        piece.style.cssText = `all: initial; position: absolute; top: 0; height: 100%; min-width: 3px; background: #8ab4ff; left: ${(mark.start / duration) * 100}%; width: ${((mark.end - mark.start) / duration) * 100}%;`;
+        piece.style.cssText = `all: initial; position: absolute; top: 0; height: 100%; min-width: 3px; left: ${(mark.start / duration) * 100}%; width: ${((mark.end - mark.start) / duration) * 100}%;`;
         return piece;
       }),
     );
@@ -115,9 +136,11 @@ export class Timeline {
       if (!this.track) return;
     }
     const { rail, played } = this.track as Track;
-    // Перед закрашенным: пройденное ложится поверх, как в плеере Anime 365.
-    const before = played ?? rail;
-    if (row.nextSibling !== before) before.before(row);
+    // Поверх закрашенного: где был опенинг, видно и после него.
+    const under = played ?? rail;
+    if (under.nextSibling !== row) under.after(row);
+    const layer = getComputedStyle(under).zIndex;
+    row.style.zIndex = layer;
     this.place(rail, played);
   }
 
@@ -139,14 +162,25 @@ export class Timeline {
     style.height = `${height}px`;
     style.overflow = height <= THIN ? 'visible' : 'hidden';
     for (const piece of Array.from(this.row.children)) (piece as HTMLElement).style.boxShadow = height <= THIN ? '0 0 0 1px rgba(0, 0, 0, 0.4)' : 'none';
-    // Такой ползунок лежит под нами: пройденное и ручку не закрываем.
-    const under = !played && getComputedStyle(rail).position === 'static';
-    style.clipPath = under ? `inset(-1px -1px -1px ${(this.video.currentTime / this.video.duration) * across.width + KNOB}px)` : 'none';
+    const at = (this.video.currentTime / this.video.duration) * across.width;
+    this.shade(at, across.width);
+    const gap = played ? knobAt(rail, played, across.left + at, line) : KNOB;
+    style.maskImage = `linear-gradient(to right, #000 ${at - gap}px, transparent ${at - gap}px ${at + gap}px, #000 ${at + gap}px)`;
     const now = this.row.getBoundingClientRect();
     const left = across.left - now.left;
     const top = line.top + (line.height - height) / 2 - now.top;
     if (Math.abs(left) > 0.1) style.left = `${(parseFloat(style.left) || 0) + left}px`;
     if (Math.abs(top) > 0.1) style.top = `${(parseFloat(style.top) || 0) + top}px`;
+  }
+
+  /** Просмотренная часть метки темнее. */
+  private shade(at: number, width: number): void {
+    const { duration } = this.video;
+    this.marks.forEach((mark, index) => {
+      const from = (mark.start / duration) * width;
+      const passed = Math.max(0, at - from);
+      (this.row.children[index] as HTMLElement).style.background = `linear-gradient(to right, ${PASSED} ${passed}px, ${AHEAD} ${passed}px)`;
+    });
   }
 
   remove(): void {

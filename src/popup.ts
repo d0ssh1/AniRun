@@ -17,9 +17,18 @@ async function status(): Promise<Status | null> {
 document.head.append(el(document, 'style', { textContent: controls + styles }));
 
 const now = el(document, 'section', { className: 'now' });
+/** Что было выбрано вместо «само»: выключили здесь – возвращаем это же. */
+const manual: Pick<Settings, 'opening' | 'ending'> = { opening: 'button', ending: 'button' };
 const marathon = toggle(document, 'Включать серии подряд', 'marathon', (on) => void saveSettings({ marathon: on }));
-const opening = toggle(document, 'Пропускать опенинг', 'opening', (on) => void saveSettings({ opening: on ? 'auto' : 'button' }));
-const ending = toggle(document, 'Пропускать эндинг', 'ending', (on) => void saveSettings({ ending: on ? 'auto' : 'button' }));
+const opening = toggle(document, 'Пропускать опенинг', 'opening', (on) => void saveSettings({ opening: on ? 'auto' : manual.opening }));
+const ending = toggle(document, 'Пропускать эндинг', 'ending', (on) => void saveSettings({ ending: on ? 'auto' : manual.ending }));
+const waitHint = el(document, 'p');
+const more = el(document, 'button', { type: 'button', className: 'more' }, 'Все настройки');
+more.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>');
+more.addEventListener('click', () => {
+  void chrome.runtime.openOptionsPage();
+  window.close();
+});
 /** Чужой сайт, на котором открыто окошко: AniRun на нём можно включить и выключить. */
 let host = '';
 const site = toggle(document, '', 'site', (on) => {
@@ -45,7 +54,7 @@ document.body.append(
     marathon.row,
     opening.row,
     ending.row,
-    el(document, 'p', { textContent: 'Перед пропуском кнопка в плеере заливается 5\u00a0секунд: можно отказаться' }),
+    waitHint,
   ),
   el(
     document,
@@ -53,7 +62,7 @@ document.body.append(
     { className: 'keys' },
     ...keys.map(([text, caps]) => el(document, 'div', {}, text, el(document, 'span', {}, ...caps.map((textContent) => el(document, 'kbd', { textContent }))))),
   ),
-  el(document, 'footer', {}, el(document, 'span', { textContent: `AniRun ${chrome.runtime.getManifest().version}` }), el(document, 'span', { textContent: 'Метки: AniSkip, AniLiberty' })),
+  el(document, 'footer', {}, el(document, 'span', { textContent: `AniRun ${chrome.runtime.getManifest().version}` }), more),
 );
 
 const NO_MARKS: Record<NonNullable<Status['search']>, string> = {
@@ -76,10 +85,16 @@ function timeline({ duration, marks, search = 'done' }: Status): HTMLElement[] {
   return [el(document, 'div', { className: 'bar', attrs: { 'aria-hidden': 'true' } }, ...pieces), el(document, 'div', { className: 'legend' }, ...names)];
 }
 
+const seconds = (value: number): string => `${value}\u00a0${value < 5 ? 'секунды' : 'секунд'}`;
+
 function show(settings: Settings): void {
   marathon.input.checked = settings.marathon;
+  for (const kind of ['opening', 'ending'] as const) if (settings[kind] !== 'auto') manual[kind] = settings[kind];
   opening.input.checked = settings.opening === 'auto';
   ending.input.checked = settings.ending === 'auto';
+  const itself = settings.opening === 'auto' || settings.ending === 'auto';
+  waitHint.hidden = !itself;
+  waitHint.textContent = settings.wait ? `Перед пропуском есть ${seconds(settings.wait)}, чтобы отказаться` : 'Пропускается сразу, без ожидания';
 }
 onSettings(show);
 void loadSettings().then(show);

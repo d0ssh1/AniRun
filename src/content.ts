@@ -5,7 +5,7 @@ import page from './player/page.css';
 import { lowerCurtain } from './player/curtain';
 import { Seat, wait } from './player/seat';
 import { STATUS_MESSAGE } from './shared/messages';
-import { alive, loadMemory, loadSettings, onSettings } from './shared/settings';
+import { alive, loadMemory, loadSettings, onForgotten, onSettings } from './shared/settings';
 import { here, loadSeries, loadTranslations, playerFrame } from './site/anime365';
 
 let marathon: Marathon | null = null;
@@ -79,6 +79,7 @@ style.textContent = page;
 document.head.append(style);
 
 onSettings((settings) => marathon?.applySettings(settings));
+onForgotten(() => marathon?.forget());
 chrome.runtime.onMessage.addListener((message: { type?: string }, _sender, reply) => {
   if (message?.type === STATUS_MESSAGE) reply(marathon?.status() ?? null);
 });
