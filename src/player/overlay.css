@@ -36,6 +36,14 @@
   /* Панель гаснет секунду: трогаемся, когда её уже почти не видно, иначе кнопка ляжет на полосу. */
   transition: bottom 0.2s 0.6s;
 }
+/* Поверх чужого плеера: высоту его панели меряет any/float.ts. */
+.is-free .corner,
+:host-context(.vjs-user-inactive.vjs-playing) .is-free .corner {
+  right: 24px;
+  bottom: var(--bottom, 40px);
+  max-width: calc(100% - 48px);
+  transition: bottom 0.2s;
+}
 .corner > * {
   pointer-events: auto;
   animation: appear 0.12s;
@@ -350,7 +358,7 @@ details[open] summary svg {
     right: 38px;
   }
   /* Субтитры здесь мелкие: ряд чуть выше открывает их целиком. */
-  .layer:not(.is-full) .corner {
+  .layer:not(.is-full, .is-free) .corner {
     bottom: 32px;
   }
   .layer:not(.is-full) .is-filling {

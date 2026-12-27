@@ -4,18 +4,17 @@
  * Следующая серия заранее грузится во втором фрейме. Когда текущая кончилась, фреймы меняются
  * местами, а полный экран держит их общий контейнер – поэтому нет ни загрузки, ни выхода из него.
  */
-import { Overlay, KIND_NAME, type PanelActions, type PanelState } from './player/overlay';
+import { Overlay, type PanelActions, type PanelState } from './player/overlay';
 import { Seat, wait } from './player/seat';
+import { Skipper, type NextUp, type SkipHost } from './player/skipper';
 import { clock, count, pickTranslation, span, type Episode, type Translation } from './shared/episodes';
-import { borrowEnding, cleanMarks, endsEpisode, markAt, withEdits, type Kind, type Mark, type RawMark } from './shared/marks';
+import { borrowEnding, cleanMarks, withEdits, type Kind, type Mark, type RawMark } from './shared/marks';
 import type { MarksRequest, MarksResponse, Status } from './shared/messages';
 import { isWatched, remember, resumeAt, saveMemory, saveSettings, type SeriesMemory, type Settings, type SkipMode } from './shared/settings';
 import { embedUrl, loadTranslations, turnPage, type Series } from './site/anime365';
 
 /** За сколько до переключения начинать грузить следующую серию, с. */
 const PRELOAD_S = 90;
-/** Сколько заливается кнопка, прежде чем сработать самой: успеть заметить и отказаться. */
-const FILL_MS = 5000;
 /** Плеер отмечает серию просмотренной раз в 5 секунд: старый фрейм живёт ещё немного, чтобы успел. */
 const LINGER_MS = 6500;
 /** Опенинг почти всегда длится полторы минуты: столько ставим, когда отмечают только начало. */
@@ -30,19 +29,15 @@ interface Prepared {
   seat: Promise<Seat | null> | null;
 }
 
-export class Marathon {
-  private overlay!: Overlay;
+export class Marathon implements SkipHost {
+  overlay!: Overlay;
+  private skipper!: Skipper;
   private marks: Mark[] = [];
   private known: Mark[] = [];
-  private active: Mark | null = null;
-  /** Что в этой серии решили посмотреть: само больше не пропускаем. */
-  private kept = new Set<Kind>();
-  private last = 0;
   private savedAt = 0;
   /** Место в серии уже выбрано: до этого нули плеера затёрли бы запомненное. */
   private settled = false;
   private busy = false;
-  private counting = 0;
   private prepared: Prepared | null = null;
   private preparing: Promise<Prepared | null> | null = null;
   private stopAfter: number | null;
@@ -100,7 +95,7 @@ export class Marathon {
       // Успели перемотать сами – не спорим.
       if (video.currentTime < 5) {
         video.currentTime = from;
-        this.last = from;
+        this.skipper.moved(from);
         this.overlay.say(`Продолжаем с ${clock(from)}`, { label: 'С начала', run: () => void (video.currentTime = 0) }, 10_000);
       }
     }
@@ -110,11 +105,9 @@ export class Marathon {
   /** Подключиться к плееру в текущем фрейме. */
   private sit(): void {
     const { seat } = this;
-    this.overlay = new Overlay(seat, this.actions, () => this.panelState());
-    this.active = null;
-    this.kept.clear();
+    this.overlay = new Overlay(seat, { actions: this.actions, state: () => this.panelState() });
+    this.skipper = new Skipper(this);
     this.known = [];
-    this.last = seat.video.currentTime;
 
     seat.on(seat.video, 'timeupdate', () => this.tick());
     seat.on(seat.video, 'seeked', () => this.tick());
@@ -197,7 +190,7 @@ export class Marathon {
 
   private applyMarks(): void {
     this.marks = withEdits(this.known, this.memory.edits[this.episode.id]);
-    this.active = null;
+    this.skipper.setMarks(this.marks);
     this.seat.setMarks(this.marks);
     this.overlay.update();
     this.tick();
@@ -208,148 +201,57 @@ export class Marathon {
     if (value === undefined) delete edits[kind];
     else edits[kind] = value;
     this.memory.edits[this.episode.id] = edits;
-    this.kept.add(kind);
+    this.skipper.kept.add(kind);
     void saveMemory(this.series.id, this.memory);
     this.applyMarks();
   }
 
   /** Настройка для всех аниме, поправленная выбором в этом. */
-  private modeOf(kind: Kind): SkipMode {
+  modeOf(kind: Kind): SkipMode {
     // Пересказ – часть серии, а не заставка: его пропускают только сами.
     if (kind === 'recap' || this.memory.watch[kind]) return 'button';
     return kind === 'op' ? this.settings.opening : this.settings.ending;
   }
 
   /** Последний выбор зрителя действует и в следующих сериях этого аниме. */
-  private remind(kind: Kind, watch: boolean): void {
+  remind(kind: Kind, watch: boolean): void {
     if (Boolean(this.memory.watch[kind]) === watch) return;
     if (watch) this.memory.watch[kind] = true;
     else delete this.memory.watch[kind];
     void saveMemory(this.series.id, this.memory).catch(() => undefined);
   }
 
-  private mode(mark: Mark): SkipMode {
-    return this.modeOf(mark.kind);
+  /* ------------------------------------- время ------------------------------------- */
+
+  get video(): HTMLVideoElement {
+    return this.seat.video;
   }
 
-  /* ------------------------------------- время ------------------------------------- */
+  get duration(): number {
+    return this.seat.duration;
+  }
+
+  get ready(): boolean {
+    return this.seat.ready;
+  }
+
+  next(): NextUp | null {
+    const target = this.following;
+    return target && { auto: this.goesOn, open: (why) => void this.go(target, why), prepare: () => void this.preload() };
+  }
 
   private tick(): void {
     if (this.busy || this.stopped) return;
     const { video, duration } = this.seat;
-    const time = video.currentTime;
-    // Отмотали назад, прямо в опенинг, – значит, хотят его посмотреть.
-    const forward = time >= this.last;
-    this.last = time;
-
-    const mark = markAt(this.marks, time);
-    if (mark !== this.active) {
-      this.active = mark;
-      if (!mark) this.cancelFill();
-      else if (forward) this.skipItself(mark);
-    }
-    this.offer();
-
-    if (Math.abs(time - this.savedAt) > 5) this.save();
+    this.skipper.tick();
+    if (Math.abs(video.currentTime - this.savedAt) > 5) this.save();
     if (this.overlay.panelOpen) this.overlay.update();
-    if (this.goesOn && duration > 0 && !video.paused && time > this.turnsAt() - PRELOAD_S) void this.preload();
-  }
-
-  /** Когда серия сменится: на эндинге, если его пропускаем сами, иначе в самом конце. */
-  private turnsAt(): number {
-    const { duration } = this.seat;
-    const ending = this.marks.find((mark) => endsEpisode(mark, duration));
-    return ending ? ending.start : duration;
-  }
-
-  /** Какая кнопка сейчас уместна. */
-  private offer(): void {
-    if (this.counting) return;
-    const { duration, video } = this.seat;
-    const mark = this.active;
-    const next = this.following;
-    if (mark) {
-      if (!endsEpisode(mark, duration)) {
-        this.overlay.offer(`skip-${mark.kind}`, `Пропустить ${KIND_NAME[mark.kind].toLowerCase()}`, () => this.skip(mark, 'viewer'));
-        return;
-      }
-      if (next) {
-        this.overlay.offer('next', 'Следующая серия', () => {
-          this.remind(mark.kind, false);
-          void this.go(next, 'viewer');
-        });
-        return;
-      }
-    }
-    if (next && !this.goesOn && duration > 0 && video.currentTime > duration - 12) this.overlay.offer('next', 'Следующая серия', () => void this.go(next, 'viewer'));
-    else this.overlay.dropButton();
-  }
-
-  /** Пропустить без нажатий, если так настроено, метке можно верить и зритель не просил её оставить. */
-  private skipItself(mark: Mark): void {
-    if (!mark.sure || this.mode(mark) !== 'auto' || this.kept.has(mark.kind)) return;
-    if (!endsEpisode(mark, this.seat.duration) || this.goesOn) this.startFill(mark);
-  }
-
-  /** @param why нажал зритель или дошла заливка. */
-  private skip(mark: Mark, why: 'viewer' | 'fill'): void {
-    const { video } = this.seat;
-    const from = video.currentTime;
-    if (why === 'viewer') this.remind(mark.kind, false);
-    this.active = null;
-    this.last = mark.end;
-    video.currentTime = mark.end;
-    this.overlay.dropButton();
-    this.overlay.undo(`Вернуть ${KIND_NAME[mark.kind].toLowerCase()}`, () => {
-      this.kept.add(mark.kind);
-      // Пропустили не они, а мы, и зря: в следующих сериях только предложим.
-      if (why === 'fill') this.remind(mark.kind, true);
-      video.currentTime = from;
-    });
-  }
-
-  /** Кнопка заливается и срабатывает сама. Рядом – отказ. */
-  private startFill(mark: Mark): void {
-    const { video, duration } = this.seat;
-    const next = endsEpisode(mark, duration) ? this.following : null;
-    const name = KIND_NAME[mark.kind].toLowerCase();
-    if (next) void this.preload();
-    const act = (why: 'viewer' | 'fill'): void => {
-      this.cancelFill();
-      if (next) void this.go(next, 'marathon');
-      else this.skip(mark, why);
-    };
-    const decline = {
-      label: `Смотреть ${name}`,
-      title: `В следующих сериях ${name} тоже не пропустится сам`,
-      run: () => {
-        this.kept.add(mark.kind);
-        this.remind(mark.kind, true);
-        this.cancelFill();
-        this.offer();
-      },
-    };
-    this.overlay.offer(`fill-${mark.kind}`, next ? 'Следующая серия' : `Пропустить ${name}`, () => act('viewer'), decline);
-    let passed = 0;
-    this.counting = window.setInterval(() => {
-      // Под открытой картой серий заливки не видно – ждём, пока её закроют.
-      if (video.paused || !this.seat.ready || this.overlay.panelOpen) return;
-      passed += 100;
-      this.overlay.fill(passed / FILL_MS);
-      if (passed >= FILL_MS) act('fill');
-    }, 100);
-  }
-
-  private cancelFill(): void {
-    if (!this.counting) return;
-    clearInterval(this.counting);
-    this.counting = 0;
-    this.overlay.dropButton();
+    if (this.goesOn && duration > 0 && !video.paused && video.currentTime > this.skipper.turnsAt() - PRELOAD_S) void this.preload();
   }
 
   private finish(): void {
     if (this.busy || this.stopped) return;
-    this.cancelFill();
+    this.skipper.cancel();
     this.store(true);
     const next = this.following;
     if (!next) this.overlay.say(this.series.episodes.length > 1 ? 'Это была последняя серия' : 'Конец', undefined, 0);
@@ -394,9 +296,9 @@ export class Marathon {
   private async go(target: Episode, why: 'viewer' | 'marathon'): Promise<void> {
     if (this.busy || this.stopped) return;
     this.busy = true;
-    this.cancelFill();
+    this.skipper.cancel();
     // Ушли с эндинга или с самого конца – серия закончена.
-    this.store(this.seat.duration > 0 && this.seat.video.currentTime >= this.turnsAt() - 1);
+    this.store(this.seat.duration > 0 && this.seat.video.currentTime >= this.skipper.turnsAt() - 1);
     this.overlay.dropButton();
     this.overlay.togglePanel(false);
     const loading = window.setTimeout(() => this.overlay.say(`Загружается ${target.name}…`, undefined, 0), 250);
@@ -527,18 +429,12 @@ export class Marathon {
 
   /** @param chosen что только что переключили в карте: выбор «Смотреть» для этого аниме больше не действует. */
   applySettings(settings: Settings, chosen: Kind[] = []): void {
-    const mark = this.active;
-    const before = mark && this.mode(mark);
-    const counting = this.counting > 0;
-    if (chosen.includes('op') || settings.opening !== this.settings.opening) this.remind('op', false);
-    if (chosen.includes('ed') || settings.ending !== this.settings.ending) this.remind('ed', false);
-    this.settings = settings;
-    this.label();
-    this.cancelFill();
-    // Автопропуск включили прямо во время опенинга – значит, и этот смотреть не хотят.
-    if (mark && before !== this.mode(mark)) this.kept.delete(mark.kind);
-    if (mark && (counting || before !== this.mode(mark))) this.skipItself(mark);
-    this.offer();
+    this.skipper.reconsider(() => {
+      if (chosen.includes('op') || settings.opening !== this.settings.opening) this.remind('op', false);
+      if (chosen.includes('ed') || settings.ending !== this.settings.ending) this.remind('ed', false);
+      this.settings = settings;
+      this.label();
+    });
     this.overlay.update();
     if (settings.marathon) void this.find();
   }
@@ -580,9 +476,9 @@ export class Marathon {
     } catch {
       // Хранилище закрыто настройками браузера: остановка сработает и без него.
     }
-    this.cancelFill();
-    this.offer();
-    this.overlay?.update();
+    this.skipper.cancel();
+    this.skipper.offer();
+    this.overlay.update();
   }
 
   private panelState(): PanelState {
@@ -634,7 +530,7 @@ export class Marathon {
     if (this.stopped) return;
     this.save();
     this.stopped = true;
-    this.cancelFill();
+    this.skipper.cancel();
     document.removeEventListener('fullscreenchange', this.onFullscreen);
     window.removeEventListener('keydown', this.onKey, true);
     window.removeEventListener('pagehide', this.save);

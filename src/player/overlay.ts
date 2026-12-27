@@ -5,7 +5,6 @@ import type { Settings } from '../shared/settings';
 import { el, toggle, type Toggle } from './controls';
 import controls from './controls.css';
 import styles from './overlay.css';
-import type { Seat } from './seat';
 
 export interface PanelState {
   episodes: Episode[];
@@ -31,6 +30,13 @@ export interface PanelActions {
   restoreMark(kind: Kind): void;
 }
 
+/** Где рисовать. Кнопка серий есть только там, где мы встроились в плеер. */
+export interface Place {
+  doc: Document;
+  player: HTMLElement;
+  chip?: HTMLElement;
+}
+
 export interface NoteAction {
   label: string;
   run: () => void;
@@ -45,7 +51,7 @@ const BAR = 8;
 export const KIND_NAME: Record<Kind, string> = { op: 'Опенинг', ed: 'Эндинг', recap: 'Пересказ' };
 
 export class Overlay {
-  private host: HTMLElement;
+  readonly host: HTMLElement;
   private layer: HTMLElement;
   private corner: HTMLElement;
   private button: HTMLElement | null = null;
@@ -56,8 +62,9 @@ export class Overlay {
   private panel: Panel | null = null;
   private readonly doc: Document;
 
-  constructor(private readonly seat: Seat, private readonly actions: PanelActions, private readonly state: () => PanelState) {
-    this.doc = seat.doc;
+  /** @param map карта серий; без неё – только кнопки и сообщения. */
+  constructor(private readonly at: Place, private readonly map?: { actions: PanelActions; state: () => PanelState }) {
+    this.doc = at.doc;
     this.host = el(this.doc, 'div', { className: 'anirun-overlay' });
     this.host.style.cssText = 'all: initial; position: absolute; inset: 0; z-index: 4; pointer-events: none;';
     const root = this.host.attachShadow({ mode: 'open' });
@@ -69,7 +76,7 @@ export class Overlay {
       if (['Enter', ' '].includes((event as KeyboardEvent).key)) event.stopPropagation();
     });
     for (const type of ['click', 'dblclick', 'mousedown', 'touchstart']) root.addEventListener(type, (event) => event.stopPropagation());
-    seat.player.append(this.host);
+    at.player.append(this.host);
   }
 
   /**
@@ -153,12 +160,24 @@ export class Overlay {
     this.place();
   }
 
+  /** Поверх чужого плеера: где его панель кончается, говорят снаружи. */
+  floatOver(bottom: number, large: boolean): void {
+    this.layer.classList.add('is-free');
+    this.layer.classList.toggle('is-full', large);
+    this.layer.style.setProperty('--bottom', `${bottom}px`);
+  }
+
+  /** Что-нибудь сейчас на экране? */
+  get busy(): boolean {
+    return this.corner.childElementCount > 0;
+  }
+
   /** Карта открывается над кнопкой серий, правые края у них общие. */
   place(): void {
     const panel = this.panel?.root;
-    if (!panel) return;
+    if (!panel || !this.at.chip) return;
     const area = this.host.getBoundingClientRect();
-    const chip = this.seat.chip.getBoundingClientRect();
+    const chip = this.at.chip.getBoundingClientRect();
     const left = Math.max(EDGE, Math.min(chip.right - area.left, area.width - EDGE) - panel.offsetWidth);
     // На весь экран панель плеера лежит поверх видео, в окне – под ним.
     const bottom = Math.max(EDGE, area.bottom - chip.top + BAR + EDGE);
@@ -172,23 +191,23 @@ export class Overlay {
   }
 
   togglePanel(on = !this.panel): void {
-    if (on === this.panelOpen) return;
-    this.seat.chip.setAttribute('aria-expanded', String(on));
+    if (on === this.panelOpen || !this.map || !this.at.chip) return;
+    this.at.chip.setAttribute('aria-expanded', String(on));
     this.corner.hidden = on;
     if (!on) {
       this.panel?.root.remove();
       this.panel = null;
       return;
     }
-    this.panel = new Panel(this.doc, this.actions);
+    this.panel = new Panel(this.doc, this.map.actions);
     this.layer.append(this.panel.root);
-    this.panel.update(this.state());
+    this.panel.update(this.map.state());
     this.place();
     this.panel.reveal();
   }
 
   update(): void {
-    this.panel?.update(this.state());
+    if (this.map) this.panel?.update(this.map.state());
   }
 
   /** Открыли с клавиатуры: дальше Tab идёт уже по карте. */

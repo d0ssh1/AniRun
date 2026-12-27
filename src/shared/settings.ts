@@ -7,9 +7,11 @@ export interface Settings {
   marathon: boolean;
   opening: SkipMode;
   ending: SkipMode;
+  /** Где работать, если зритель решил сам: true – включить, false – не трогать. Остальное – по виду сайта. */
+  sites: Record<string, boolean>;
 }
 
-export const DEFAULTS: Settings = { marathon: true, opening: 'auto', ending: 'auto' };
+export const DEFAULTS: Settings = { marathon: true, opening: 'auto', ending: 'auto', sites: {} };
 
 const KEY = 'settings';
 
@@ -22,7 +24,7 @@ export function complete(stored: unknown): Settings {
   const marathon = known.marathon ?? DEFAULTS.marathon;
   if ('offers' in known) return { ...DEFAULTS, marathon };
   const mode = (value: SkipMode | undefined): SkipMode => (value === undefined || value === 'auto' ? 'auto' : 'button');
-  return { marathon, opening: mode(known.opening), ending: mode(known.ending) };
+  return { marathon, opening: mode(known.opening), ending: mode(known.ending), sites: known.sites ?? {} };
 }
 
 export async function loadSettings(): Promise<Settings> {
@@ -58,15 +60,15 @@ export interface SeriesMemory {
   watch: Partial<Record<Kind, true>>;
 }
 
-const memoryKey = (series: number): string => `series:${series}`;
+const memoryKey = (series: number | string): string => `series:${series}`;
 
-export async function loadMemory(series: number): Promise<SeriesMemory> {
+export async function loadMemory(series: number | string): Promise<SeriesMemory> {
   const key = memoryKey(series);
   const stored = (await chrome.storage.local.get(key))[key] as Partial<SeriesMemory> | undefined;
   return { seen: stored?.seen ?? {}, edits: stored?.edits ?? {}, watch: stored?.watch ?? {} };
 }
 
-export async function saveMemory(series: number, memory: SeriesMemory): Promise<void> {
+export async function saveMemory(series: number | string, memory: SeriesMemory): Promise<void> {
   await chrome.storage.local.set({ [memoryKey(series)]: memory });
 }
 

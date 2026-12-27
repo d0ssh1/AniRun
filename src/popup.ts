@@ -20,6 +20,15 @@ const now = el(document, 'section', { className: 'now' });
 const marathon = toggle(document, 'Включать серии подряд', 'marathon', (on) => void saveSettings({ marathon: on }));
 const opening = toggle(document, 'Пропускать опенинг', 'opening', (on) => void saveSettings({ opening: on ? 'auto' : 'button' }));
 const ending = toggle(document, 'Пропускать эндинг', 'ending', (on) => void saveSettings({ ending: on ? 'auto' : 'button' }));
+/** Чужой сайт, на котором открыто окошко: AniRun на нём можно включить и выключить. */
+let host = '';
+const site = toggle(document, '', 'site', (on) => {
+  void loadSettings().then(({ sites }) => saveSettings({ sites: { ...sites, [host]: on } }));
+  // Странице нужна секунда, чтобы узнать серию.
+  document.body.classList.toggle('is-off', !on);
+  for (const delay of on ? [300, 1500, 3500, 7000] : [300]) setTimeout(() => void refresh(), delay);
+});
+const siteBlock = el(document, 'section', { className: 'site', hidden: true }, site.row);
 const keys: Array<[string, string[]]> = [
   ['Список серий', ['E']],
   ['Следующая серия', ['Shift', 'N']],
@@ -28,6 +37,7 @@ const keys: Array<[string, string[]]> = [
 
 document.body.append(
   now,
+  siteBlock,
   el(
     document,
     'section',
@@ -35,7 +45,7 @@ document.body.append(
     marathon.row,
     opening.row,
     ending.row,
-    el(document, 'p', { textContent: 'Перед пропуском кнопка в плеере заливается 5 секунд: можно отказаться' }),
+    el(document, 'p', { textContent: 'Перед пропуском кнопка в плеере заливается 5\u00a0секунд: можно отказаться' }),
   ),
   el(
     document,
@@ -66,10 +76,26 @@ function show(settings: Settings): void {
 }
 onSettings(show);
 void loadSettings().then(show);
-void status().then((state) => {
-  now.replaceChildren(
-    ...(state
-      ? [el(document, 'h1', { textContent: state.title }), el(document, 'p', { textContent: state.line }), ...timeline(state)]
-      : [el(document, 'h1', { textContent: 'Серия не открыта' }), el(document, 'p', { textContent: 'Откройте любую серию на Anime 365. Кнопка со списком серий будет в плеере, справа внизу.' })]),
-  );
-});
+
+/** Что сказать, пока серия не идёт. */
+function idle(state: Status | null): [string, string] {
+  if (!state) return ['Серия не открыта', 'Откройте любую серию на сайте с аниме и включите видео.'];
+  if (state.site?.on) return ['Серия не открыта', 'Включите видео, и AniRun сам узнает, какая это серия.'];
+  return ['Здесь AniRun выключен', 'Смотрите здесь аниме? Включите AniRun для этого сайта.'];
+}
+
+async function refresh(): Promise<void> {
+  const state = await status();
+  const playing = state && state.title !== '';
+  const [title, line] = playing ? [state.title, state.line] : idle(state);
+  now.replaceChildren(el(document, 'h1', { textContent: title }), el(document, 'p', { textContent: line }), ...(playing ? timeline(state) : []));
+  siteBlock.hidden = !state?.site;
+  document.body.classList.toggle('is-off', state?.site?.on === false);
+  // Список серий есть только в плеере Anime 365.
+  document.querySelector('.keys')?.classList.toggle('is-short', Boolean(state?.site));
+  if (!state?.site) return;
+  host = state.site.host;
+  site.row.firstChild!.textContent = `Работать на ${host}`;
+  site.input.checked = state.site.on;
+}
+void refresh();

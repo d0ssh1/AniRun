@@ -62,6 +62,21 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+/* О самом сайте – рядом с тем, что на нём идёт. */
+.site {
+  padding: 0 16px 8px;
+}
+/* На этом сайте не работаем: общие настройки видно, но они не горят. */
+.is-off .set .row {
+  color: var(--soft);
+}
+.is-off .set .toggle:checked {
+  background: var(--muted);
+}
+.is-off .keys,
+.is-off kbd {
+  color: var(--muted);
+}
 /* Клавиши стоят в том же столбце, что и выключатели выше. */
 .keys {
   padding: 10px 16px;
@@ -72,6 +87,9 @@ h1 {
   align-items: center;
   justify-content: space-between;
   height: 28px;
+}
+.keys.is-short div:first-child {
+  display: none;
 }
 .keys span {
   display: flex;

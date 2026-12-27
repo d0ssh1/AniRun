@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { borrowEnding, cleanMarks, endsEpisode, markAt, withEdits, type RawMark } from '../src/shared/marks';
 import { count, pickTranslation, sameKind, span, team, type Translation } from '../src/shared/episodes';
+import { bare, pickAnime, type CatalogAnime } from '../src/shared/catalog';
+import { siteOn } from '../src/any/sites';
+import { neighbour } from '../src/any/steps';
 import { complete, isWatched, remember, resumeAt } from '../src/shared/settings';
 
 const raw = (skipType: string, startTime: number, endTime: number, episodeLength: number): RawMark => ({ skipType, interval: { startTime, endTime }, episodeLength });
@@ -105,7 +108,44 @@ test('первые секунды и самый конец не в счёт', ()
 });
 
 test('настройки прежней версии: пропуск включается, марафон остаётся как был', () => {
-  assert.deepEqual(complete({ marathon: false, opening: 'button', ending: 'button', offers: 2 }), { marathon: false, opening: 'auto', ending: 'auto' });
-  assert.deepEqual(complete({ marathon: true, opening: 'button', ending: 'auto' }), { marathon: true, opening: 'button', ending: 'auto' });
-  assert.deepEqual(complete(undefined), { marathon: true, opening: 'auto', ending: 'auto' });
+  assert.deepEqual(complete({ marathon: false, opening: 'button', ending: 'button', offers: 2 }), { marathon: false, opening: 'auto', ending: 'auto', sites: {} });
+  assert.deepEqual(complete({ marathon: true, opening: 'button', ending: 'auto' }), { marathon: true, opening: 'button', ending: 'auto', sites: {} });
+  assert.deepEqual(complete(undefined), { marathon: true, opening: 'auto', ending: 'auto', sites: {} });
+});
+
+const FRIEREN: CatalogAnime[] = [
+  { id: 52991, name: 'Sousou no Frieren', russian: 'Провожающая в последний путь Фрирен', kind: 'tv', episodes: 28 },
+  { id: 59978, name: 'Sousou no Frieren 2nd Season', russian: 'Провожающая в последний путь Фрирен 2', kind: 'tv', episodes: 10 },
+  { id: 56885, name: 'Sousou no Frieren: ●● no Mahou', russian: 'Провожающая в последний путь Фрирен: Магия', kind: 'ona', episodes: 12 },
+];
+
+test('аниме по названию: без сезона – первый, со вторым – второй', () => {
+  assert.deepEqual([pickAnime(FRIEREN, ['Провожающая в последний путь Фрирен'], null, 5)?.anime.id, pickAnime(FRIEREN, ['Sousou no Frieren'], 2, 5)?.anime.id], [52991, 59978]);
+  assert.equal(pickAnime(FRIEREN, ['Провожающая в последний путь Фрирен'], null, 5)?.sure, true);
+  assert.equal(pickAnime(FRIEREN, ['Sousou no Frieren 2nd Season'], null, 5)?.anime.id, 59978);
+});
+
+test('чужое название не подгоняется под похожее', () => {
+  assert.equal(pickAnime(FRIEREN, ['Новости города за вторник'], null, 1), null);
+  assert.equal(pickAnime(FRIEREN, ['Sousou no Frieren'], 3, 1), null);
+  assert.equal(pickAnime([], ['Sousou no Frieren'], null, 1), null);
+  assert.equal(pickAnime(FRIEREN, ['Sousou no Frieren'], 2, 40)?.sure ?? false, false);
+});
+
+test('в поиск уходит название без сезона', () => {
+  assert.equal(bare('Sousou no Frieren 2nd Season'), 'Sousou no Frieren');
+  assert.equal(bare('Mob Psycho 100'), 'Mob Psycho 100');
+});
+
+test('сами включаемся только на сайтах с аниме, выбор зрителя важнее', () => {
+  const settings = complete({});
+  const on = (host: string, words = '', sites = {}): boolean => siteOn({ ...settings, sites }, host, words);
+  assert.deepEqual([on('animego.org'), on('jut.su'), on('kino.example', 'Фрирен – смотреть аниме онлайн'), on('kino.example', 'Сериал'), on('bank.example')], [true, true, true, false, false]);
+  assert.deepEqual([on('youtube.com', 'anime'), on('youtube.com', '', { 'youtube.com': true }), on('netflix.com', 'anime', { 'netflix.com': true }), on('animego.org', '', { 'animego.org': false })], [false, true, false, false]);
+});
+
+test('соседняя серия: половинчатая раньше целой, через пропуск не прыгаем', () => {
+  assert.equal(neighbour([10, 11, 11.5, 12], 11, 1), 11.5);
+  assert.equal(neighbour([10, 11, 13], 11, 1), null);
+  assert.equal(neighbour([12, 11, 10], 11, -1), 10);
 });

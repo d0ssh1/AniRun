@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "AniRun – марафон и пропуск опенинга",
   "short_name": "AniRun",
-  "version": "0.1.0",
-  "description": "Серии на Anime 365 идут подряд, опенинг и эндинг пропускаются сами.",
+  "version": "0.2.0",
+  "description": "Серии аниме идут подряд, опенинг и эндинг пропускаются сами. На любом сайте.",
   "minimum_chrome_version": "120",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "background": { "service_worker": "background.js" },
@@ -20,6 +20,22 @@
       ],
       "js": ["content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://*/*"],
+      "exclude_matches": [
+        "*://smotret-anime.app/*",
+        "*://smotret-anime.co/*",
+        "*://smotret-anime.com/*",
+        "*://smotret-anime.online/*",
+        "*://smotret-anime.org/*",
+        "*://anime365.ru/*",
+        "*://anime-365.ru/*"
+      ],
+      "js": ["any.js"],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_idle"
     }
   ],
   "action": {
@@ -28,5 +44,5 @@
     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
   },
   "permissions": ["storage"],
-  "host_permissions": ["https://api.aniskip.com/*"]
+  "host_permissions": ["https://api.aniskip.com/*", "https://shikimori.io/*"]
 }
