@@ -1,0 +1,286 @@
+/*
+ * Родной плеер в цветах Tsumugi. Меняется только вид: разметка и поведение остаются сайту,
+ * поэтому субтитры, качество, скриншоты и нарезка работают как раньше.
+ */
+.anirun {
+  --anirun-bg: #11141b;
+  --anirun-raised: #1c2130;
+  --anirun-line: #2a3040;
+  --anirun-text: #e8ebf2;
+  --anirun-soft: #b7bdcc;
+  --anirun-muted: #8b93a7;
+  --anirun-yellow: #fcd750;
+  --anirun-blue: #8ab4ff;
+  --anirun-font: Inter, 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+}
+
+.anirun .video-js .vjs-control-bar {
+  background: var(--anirun-bg);
+  color: var(--anirun-soft);
+}
+.anirun.anirun-full .video-js .vjs-control-bar {
+  background: #0b0d12e6;
+}
+.anirun .video-js .vjs-control:not(.vjs-progress-control):hover {
+  color: #fff;
+}
+.anirun .video-js .vjs-control:focus,
+.anirun .video-js .vjs-control:is(:hover, :focus)::before {
+  text-shadow: none;
+}
+.anirun .video-js .vjs-control-bar :focus-visible {
+  outline: 2px solid var(--anirun-yellow);
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+.anirun .video-js .vjs-time-controls,
+.anirun .video-js .vjs-time-divider,
+.anirun .video-js .vjs-resolutions-button {
+  font-family: var(--anirun-font);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Полоса: под мышью толщиной как у самого сайта, без мыши чуть тоньше. Стоит на верхнем крае панели и непрозрачна:
+ * полупрозрачная линия на стыке с видео распадалась на две разного цвета.
+ */
+.anirun .video-js .vjs-progress-control,
+.anirun .video-js:hover .vjs-progress-control {
+  top: -14px;
+  height: 20px;
+  font-size: 10px;
+}
+.anirun .video-js .vjs-progress-holder {
+  height: 100%;
+  background: none;
+}
+.anirun .video-js .vjs-progress-holder::before,
+.anirun .video-js .vjs-progress-holder .vjs-load-progress,
+.anirun .video-js .vjs-progress-holder .vjs-play-progress,
+.anirun .video-js .anirun-marks {
+  position: absolute;
+  top: 6px;
+  height: 8px;
+  transition: top 0.12s, height 0.12s;
+}
+/* В окне над панелью остаётся щель в 2 px – полоса её закрывает. */
+.anirun:not(.anirun-full) .video-js .vjs-progress-control:not(:hover) .vjs-progress-holder::before,
+.anirun:not(.anirun-full) .video-js .vjs-progress-control:not(:hover) :is(.vjs-load-progress, .vjs-play-progress, .anirun-marks) {
+  top: 4px;
+  height: 10px;
+}
+.anirun .video-js .vjs-progress-control:hover .vjs-progress-holder::before,
+.anirun .video-js .vjs-progress-control:hover .vjs-load-progress,
+.anirun .video-js .vjs-progress-control:hover .vjs-play-progress,
+.anirun .video-js .vjs-progress-control:hover .anirun-marks {
+  top: 2px;
+  height: 12px;
+}
+.anirun .video-js .vjs-progress-holder::before {
+  content: '';
+  left: 0;
+  right: 0;
+  background: #323a4c;
+}
+.anirun .video-js .vjs-progress-holder .vjs-load-progress {
+  background: #4b5468;
+}
+.anirun .video-js .vjs-progress-holder .vjs-load-progress div {
+  background: none;
+}
+.anirun .video-js .vjs-progress-holder .vjs-play-progress {
+  background: var(--anirun-yellow);
+}
+/*
+ * Опенинг и эндинг. Лежат под пройденным: жёлтый всегда значит «досюда досмотрено», без голубых дыр.
+ * Поверх остаются только границы – по ним видно, куда отмотать.
+ */
+.anirun .anirun-marks {
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.anirun .anirun-marks i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-width: 3px;
+  background: var(--anirun-blue);
+  box-shadow: -2px 0 0 #11141b, 2px 0 0 #11141b;
+}
+.anirun .anirun-marks.is-edges i {
+  background: none;
+}
+
+.anirun .video-js .vjs-volume-bar {
+  /* На оси значков. */
+  margin-top: 14.4px;
+  background: var(--anirun-line);
+}
+.anirun .video-js .vjs-volume-level {
+  background: var(--anirun-text);
+}
+.anirun .video-js .vjs-menu .vjs-menu-content {
+  border-radius: 6px;
+  background: var(--anirun-raised);
+  box-shadow: 0 0 0 1px var(--anirun-line);
+  font-family: var(--anirun-font);
+}
+.anirun .video-js .vjs-menu li:is(:hover, :focus) {
+  background: var(--anirun-line);
+  color: #fff;
+  box-shadow: none;
+}
+.anirun .video-js .vjs-menu li.vjs-selected {
+  background: none;
+  color: var(--anirun-yellow);
+}
+/* Запуск: у сайта это круг в 138 px с рыжей рамкой. display не трогаем – им сайт прячет кнопку после старта. */
+.anirun .video-js .vjs-big-play-button,
+.anirun .video-js:hover .vjs-big-play-button {
+  box-sizing: border-box;
+  left: 50%;
+  top: 50%;
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--anirun-bg);
+  box-shadow: none;
+  transition: background-color 0.12s;
+}
+.anirun .video-js .vjs-big-play-button::before {
+  /* Треугольник ставим по центру тяжести, а не по краям: иначе он кажется сдвинутым влево. */
+  left: 3px;
+  font-size: 36px;
+  line-height: 72px;
+  color: var(--anirun-text);
+  text-shadow: none;
+}
+.anirun .video-js .vjs-big-play-button span {
+  color: var(--anirun-text);
+}
+.anirun .video-js .vjs-big-play-button:hover {
+  background: var(--anirun-line);
+}
+.anirun .video-js .vjs-big-play-button:active {
+  background: #3a4256;
+}
+.anirun .video-js .vjs-big-play-button:focus-visible {
+  outline: 2px solid var(--anirun-yellow);
+  outline-offset: 3px;
+}
+
+/* Свои кнопки в панели. */
+.anirun .video-js .anirun-next,
+.anirun .video-js .anirun-chip {
+  all: unset;
+  float: left;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--anirun-soft);
+  font: 400 13px/1 var(--anirun-font);
+  cursor: pointer;
+}
+.anirun .video-js .anirun-next[hidden],
+.anirun .video-js .anirun-chip[hidden] {
+  display: none;
+}
+.anirun .video-js .anirun-next {
+  width: 34px;
+  margin-right: 8px;
+}
+.anirun .video-js .anirun-next svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Серии – у правого края: карта открывается в углу и не закрывает субтитры. */
+.anirun .video-js .anirun-chip {
+  float: right;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.12s, color 0.12s;
+}
+/* Номер серии набран так же, как время: это подпись, а не заголовок. */
+.anirun .video-js .anirun-chip b {
+  font-weight: 400;
+}
+.anirun .video-js .anirun-chip svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.anirun .video-js .anirun-chip[aria-expanded='true'] {
+  background: var(--anirun-line);
+  color: #fff;
+}
+.anirun .video-js .anirun-chip:active {
+  background: #3a4256;
+}
+/* Меню качества и субтитров всплывают там же, где карта: пока она открыта, они молчат. */
+.anirun .video-js:has(.anirun-chip[aria-expanded='true']) .vjs-menu {
+  display: none !important;
+}
+/* Значки справа должны помещаться в одну строку: сначала уходят слова, потом кнопки, без которых можно. */
+@media (max-width: 720px) {
+  .anirun .video-js .anirun-chip span {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .anirun .video-js .anirun-next {
+    display: none;
+  }
+  .anirun .video-js .anirun-chip {
+    margin-left: 0;
+    padding: 0 8px;
+  }
+}
+@media (max-width: 560px) {
+  .anirun .video-js .vjs-volume-control {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .anirun .video-js .vjs-time-controls,
+  .anirun .video-js .vjs-time-divider {
+    font-size: 11px;
+    letter-spacing: -0.02em;
+  }
+  .anirun .video-js .vjs-time-divider {
+    margin: 0 3px;
+  }
+  .anirun .video-js .vjs-big-play-button,
+  .anirun .video-js:hover .vjs-big-play-button {
+    width: 56px;
+    height: 56px;
+    margin: -28px 0 0 -28px;
+  }
+  .anirun .video-js .vjs-big-play-button::before {
+    font-size: 28px;
+    line-height: 56px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .anirun .video-js * {
+    transition: none !important;
+  }
+}

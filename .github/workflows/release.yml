@@ -1,0 +1,33 @@
+# Метка вида v0.1.0 -> готовый архив на странице релизов.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Архив
+        run: |
+          version="v$(node -p "require('./dist/manifest.json').version")"
+          test "$version" = "$GITHUB_REF_NAME" || { echo "метка $GITHUB_REF_NAME, а версия $version"; exit 1; }
+          mv dist anirun
+          zip -qr "anirun-$GITHUB_REF_NAME.zip" anirun
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" "anirun-$GITHUB_REF_NAME.zip" --title "AniRun ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md

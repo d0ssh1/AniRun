@@ -1,0 +1,23 @@
+/* На самой странице: контейнер с одним или двумя фреймами плеера. */
+.anirun-wait {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.anirun-wait:not(.anirun-ready) {
+  width: 160px !important;
+  height: 136px !important;
+}
+.anirun-stage:fullscreen {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #000;
+}
+.anirun-stage:fullscreen > iframe {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}

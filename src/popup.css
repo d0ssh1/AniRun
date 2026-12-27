@@ -1,0 +1,98 @@
+body {
+  width: 340px;
+  margin: 0;
+  background: #0b0d12;
+  color: var(--text);
+  font: 400 13px/1.45 var(--font);
+}
+p {
+  margin: 0;
+}
+.now {
+  min-height: 44px;
+  padding: 14px 16px;
+}
+h1 {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.now p {
+  color: var(--soft);
+}
+.now .none {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.bar {
+  position: relative;
+  height: 6px;
+  margin: 14px 0 6px;
+  background: var(--on);
+}
+.bar i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-width: 3px;
+  background: #8ab4ff;
+  box-shadow: -2px 0 0 #0b0d12, 2px 0 0 #0b0d12;
+}
+.legend {
+  display: flex;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.legend .ed {
+  margin-left: auto;
+}
+.set {
+  padding: 8px 16px 12px;
+  background: var(--bg);
+}
+.set p {
+  padding-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* Клавиши стоят в том же столбце, что и выключатели выше. */
+.keys {
+  padding: 10px 16px;
+  color: var(--soft);
+}
+.keys div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+}
+.keys span {
+  display: flex;
+  gap: 4px;
+}
+kbd {
+  box-sizing: border-box;
+  min-width: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--on);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
+footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 16px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}

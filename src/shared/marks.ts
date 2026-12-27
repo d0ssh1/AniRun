@@ -1,0 +1,110 @@
+/**
+ * Метки опенинга и эндинга: чему из AniSkip можно верить.
+ *
+ * Базу заполняют зрители, и в ней попадается мусор: у первой серии Bocchi the Rock «эндинг»
+ * стоит на 0:07, а «опенинг» – в самом конце. Поэтому метка проходит проверку на здравый смысл,
+ * а та, что снята с видео другой длины, сама никогда не срабатывает – только кнопкой.
+ */
+
+export type Kind = 'op' | 'ed' | 'recap';
+
+export interface Mark {
+  kind: Kind;
+  start: number;
+  end: number;
+  /** false – метка приблизительная: предлагаем кнопку, но сами не прыгаем. */
+  sure: boolean;
+  /** Поставил сам зритель. */
+  own?: boolean;
+}
+
+/** Строка ответа AniSkip. */
+export interface RawMark {
+  interval: { startTime: number; endTime: number };
+  skipType: string;
+  episodeLength: number;
+}
+
+/** Расхождение длины, при котором это ещё та же версия серии, с. */
+const SAME_CUT_S = 3;
+/** Дальше этого – другой монтаж, метка указывает неизвестно куда. */
+const OTHER_CUT_S = 60;
+
+const KINDS: Record<string, { kind: Kind; mixed: boolean }> = {
+  op: { kind: 'op', mixed: false },
+  ed: { kind: 'ed', mixed: false },
+  // Опенинг или эндинг поверх самой истории: пропустить само – значит съесть сцену.
+  'mixed-op': { kind: 'op', mixed: true },
+  'mixed-ed': { kind: 'ed', mixed: true },
+  recap: { kind: 'recap', mixed: false },
+};
+
+const LENGTH: Record<Kind, [number, number]> = { op: [20, 200], ed: [20, 260], recap: [8, 360] };
+
+function plausible(kind: Kind, start: number, end: number, duration: number): boolean {
+  const [min, max] = LENGTH[kind];
+  const length = end - start;
+  if (!(start >= 0) || length < min || length > max) return false;
+  if (kind === 'ed') return start > duration / 2;
+  // У коротких серий опенинг занимает заметную часть, но начинается всё равно в первой половине.
+  return start < duration / 2 && end < duration - 5;
+}
+
+/** Из всего, что ответила база, – не больше одной метки каждого вида. */
+export function cleanMarks(raw: RawMark[], duration: number): Mark[] {
+  const best = new Map<Kind, Mark & { rank: number }>();
+  for (const item of raw) {
+    const type = KINDS[item.skipType];
+    if (!type) continue;
+    const gap = item.episodeLength > 0 ? Math.abs(item.episodeLength - duration) : Infinity;
+    if (gap > OTHER_CUT_S) continue;
+    const start = Math.max(0, item.interval.startTime);
+    const end = Math.min(duration, item.interval.endTime);
+    if (!plausible(type.kind, start, end, duration)) continue;
+    const rank = gap + (type.mixed ? 5 : 0);
+    const known = best.get(type.kind);
+    if (known && known.rank <= rank) continue;
+    best.set(type.kind, { kind: type.kind, start, end, sure: gap <= SAME_CUT_S && !type.mixed, rank });
+  }
+  return inOrder([...best.values()].map(({ rank: _rank, ...mark }) => mark));
+}
+
+/**
+ * Эндинг соседней серии – подсказка, когда у этой его нет: он почти всегда стоит на одном
+ * месте от конца. Опенинг так не угадать, он гуляет от серии к серии.
+ */
+export function borrowEnding(marks: Mark[], neighbour: Mark[], duration: number, neighbourDuration: number): Mark[] {
+  if (marks.some((mark) => mark.kind === 'ed')) return marks;
+  const ending = neighbour.find((mark) => mark.kind === 'ed');
+  if (!ending || Math.abs(duration - neighbourDuration) > SAME_CUT_S) return marks;
+  const start = duration - (neighbourDuration - ending.start);
+  return inOrder([...marks, { kind: 'ed', start, end: Math.min(duration, start + ending.end - ending.start), sure: false }]);
+}
+
+/** Правки зрителя: своя метка вместо чужой, null – метку убрали. */
+export type Edits = Partial<Record<Kind, { start: number; end: number } | null>>;
+
+export function withEdits(marks: Mark[], edits: Edits | undefined): Mark[] {
+  if (!edits) return marks;
+  const kept = marks.filter((mark) => !(mark.kind in edits));
+  for (const [kind, own] of Object.entries(edits) as Array<[Kind, Edits[Kind]]>) {
+    if (own) kept.push({ kind, start: own.start, end: own.end, sure: true, own: true });
+  }
+  return inOrder(kept);
+}
+
+function inOrder(marks: Mark[]): Mark[] {
+  return marks.sort((a, b) => a.start - b.start);
+}
+
+export function markAt(marks: Mark[], time: number): Mark | null {
+  // За секунду до конца пропускать уже нечего.
+  return marks.find((mark) => time >= mark.start && time < mark.end - 1) ?? null;
+}
+
+/** Хвост после эндинга короче этого – не сцена после титров, а чёрный экран. */
+export const TAIL_S = 15;
+
+export function endsEpisode(mark: Mark, duration: number): boolean {
+  return mark.kind === 'ed' && duration - mark.end < TAIL_S;
+}

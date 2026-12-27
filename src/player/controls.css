@@ -1,0 +1,79 @@
+/* Цвета и формы Tsumugi: тёмный фон, жёлтый только у включённого и у главного действия. */
+:host,
+:root {
+  --bg: #11141b;
+  --raised: #1c2130;
+  --line: #2a3040;
+  --on: #3a4256;
+  --text: #e8ebf2;
+  --soft: #b7bdcc;
+  --muted: #8b93a7;
+  --yellow: #fcd750;
+  --ink: #14171f;
+  --font: Inter, 'Segoe UI', 'Noto Sans JP', 'Yu Gothic UI', system-ui, sans-serif;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+:is(button, select, input):focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 1px;
+}
+[hidden] {
+  display: none !important;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 36px;
+}
+label.row {
+  cursor: pointer;
+}
+.toggle {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--on);
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.15s;
+}
+.toggle:checked {
+  background: var(--yellow);
+}
+.toggle:checked::after {
+  background: var(--ink);
+  transform: translateX(14px);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
