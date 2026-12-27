@@ -80,12 +80,23 @@ function controls(): { controls: string[]; marked: number[] } {
     if (SEASONED.test(text) || WORDED.test(text)) found.push(text);
     else if (/^\d{1,4}$/.test(text) && select.closest(LIST)) marked.push(Number(text));
   }
+  // «You are watching Episode 11» – так пишут сайты на общем движке, а заголовок вкладки у них отстаёт.
+  const notice = Array.from(document.querySelectorAll('[class*="notice" i], [class*="watching" i]'))
+    .slice(0, 20)
+    .map((box) => /(?:you are watching|вы смотрите|сейчас ид[её]т)\W{0,3}((?:episode|серия|эпизод)\s*\d{1,4}|\d{1,4}\s*(?:серия|эпизод))/i.exec(clean(box.textContent))?.[1])
+    .find(Boolean);
+  if (notice) found.push(notice);
   let seen = 0;
   for (const element of Array.from(document.querySelectorAll<HTMLElement>(CHOSEN))) {
     // Активных пунктов меню бывают сотни: дальше первых трёх сотен серии не ищем.
     seen += 1;
     if (seen > 300 || found.length + marked.length > 6) break;
     if (element.childElementCount > 6) continue;
+    const number = element.dataset['number'] ?? element.dataset['episodeNumber'];
+    if (number && /^\d{1,4}(?:\.5)?$/.test(number) && element.closest(LIST)) {
+      marked.push(Number(number));
+      continue;
+    }
     const text = clean(element.textContent);
     if (!text || text.length > 80 || !NUMBERED.test(text) || RANGE.test(text)) continue;
     if (WORDED.test(text)) found.push(text);

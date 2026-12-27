@@ -6,6 +6,9 @@ export interface CatalogAnime {
   id: number;
   name: string;
   russian?: string | null;
+  /** Английское: ромадзи на западных сайтах почти не пишут. */
+  english?: string | null;
+  synonyms?: string[];
   kind?: string | null;
   /** 0 – ещё неизвестно. */
   episodes?: number;
@@ -26,15 +29,16 @@ export function bare(title: string): string {
 export function pickAnime(list: CatalogAnime[], titles: string[], season: number | null, episode: number | null): { anime: CatalogAnime; sure: boolean } | null {
   let best: { anime: CatalogAnime; score: number } | null = null;
   for (const anime of list) {
-    const names = [anime.name, anime.russian ?? ''].filter(Boolean);
+    const main = [anime.name, anime.russian ?? '', anime.english ?? ''].filter(Boolean);
+    const names = [...main, ...(anime.synonyms ?? []).slice(0, 12)];
     const own = Math.max(...names.map(seasonOf));
     let score = 0;
     titles.slice(0, 5).forEach((title, order) => {
       const wanted = season ?? seasonOf(title);
-      for (const name of names) {
+      for (const [place, name] of names.entries()) {
         const whole = plainTitle(title) === plainTitle(name);
         const alike = whole ? 1 : similarity(bare(title), bare(name));
-        score = Math.max(score, alike - order * 0.02 - (whole && season === null ? 0 : own === wanted ? 0 : WRONG_SEASON));
+        score = Math.max(score, alike - order * 0.02 - (place < main.length ? 0 : 0.03) - (whole && season === null ? 0 : own === wanted ? 0 : WRONG_SEASON));
       }
     });
     if (!/^(?:tv|ona)/.test(anime.kind ?? 'tv')) score -= 0.12;

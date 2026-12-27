@@ -3,7 +3,8 @@
  *
  * Базу заполняют зрители, и в ней попадается мусор: у первой серии Bocchi the Rock «эндинг»
  * стоит на 0:07, а «опенинг» – в самом конце. Поэтому метка проходит проверку на здравый смысл,
- * а та, что снята с видео другой длины, сама никогда не срабатывает – только кнопкой.
+ * а та, что снята с видео другой длины, не берётся вовсе. Проверено на трёх десятках аниме:
+ * у версий с разной длиной опенинг не совпал ни разу, и сдвиг на разницу длин тоже не помогает.
  */
 
 export type Kind = 'op' | 'ed' | 'recap';
@@ -25,10 +26,30 @@ export interface RawMark {
   episodeLength: number;
 }
 
+/** Серия в базе AniLiberty: там метки ставит сама команда озвучки. */
+export interface LibertyEpisode {
+  ordinal: number;
+  duration: number;
+  opening?: { start?: number | null; stop?: number | null } | null;
+  ending?: { start?: number | null; stop?: number | null } | null;
+}
+
+/** В том же виде, что у AniSkip: дальше метки обеих баз проверяют друг друга. */
+export function rawFromLiberty(episodes: LibertyEpisode[], episode: number): RawMark[] {
+  const found = episodes.find(({ ordinal }) => ordinal === episode);
+  if (!found) return [];
+  const { duration, opening, ending } = found;
+  const raw: RawMark[] = [];
+  if (opening?.stop) raw.push({ interval: { startTime: opening.start ?? 0, endTime: opening.stop }, skipType: 'op', episodeLength: duration });
+  // Конец эндинга не отмечен: после него может быть сцена, поэтому только кнопкой.
+  if (ending?.start) raw.push({ interval: { startTime: ending.start, endTime: ending.stop ?? duration }, skipType: ending.stop ? 'ed' : 'mixed-ed', episodeLength: duration });
+  return raw;
+}
+
 /** Расхождение длины, при котором это ещё та же версия серии, с. */
 const SAME_CUT_S = 3;
-/** Дальше этого – другой монтаж, метка указывает неизвестно куда. */
-const OTHER_CUT_S = 60;
+/** Метки одной и той же версии ставят с точностью до пары секунд; дальше – кто-то ошибся. */
+const AGREE_S = 6;
 
 const KINDS: Record<string, { kind: Kind; mixed: boolean }> = {
   op: { kind: 'op', mixed: false },
@@ -57,14 +78,17 @@ export function cleanMarks(raw: RawMark[], duration: number): Mark[] {
     const type = KINDS[item.skipType];
     if (!type) continue;
     const gap = item.episodeLength > 0 ? Math.abs(item.episodeLength - duration) : Infinity;
-    if (gap > OTHER_CUT_S) continue;
+    if (gap > SAME_CUT_S) continue;
     const start = Math.max(0, item.interval.startTime);
     const end = Math.min(duration, item.interval.endTime);
     if (!plausible(type.kind, start, end, duration)) continue;
     const rank = gap + (type.mixed ? 5 : 0);
     const known = best.get(type.kind);
-    if (known && known.rank <= rank) continue;
-    best.set(type.kind, { kind: type.kind, start, end, sure: gap <= SAME_CUT_S && !type.mixed, rank });
+    // Зрители спорят, где опенинг: сами не прыгаем, только предлагаем.
+    const agreed = !known || (known.sure || type.mixed ? Math.abs(known.start - start) <= AGREE_S : false);
+    const sure = !type.mixed && agreed;
+    if (known && known.rank <= rank) known.sure &&= agreed || type.mixed;
+    else best.set(type.kind, { kind: type.kind, start, end, sure, rank });
   }
   return inOrder([...best.values()].map(({ rank: _rank, ...mark }) => mark));
 }

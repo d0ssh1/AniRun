@@ -9,10 +9,10 @@ import { CHOSEN, clean, LIST, sideList } from './page-info';
 export type Step = 1 | -1;
 export type StepBy = 'number' | 'words';
 
-const NEXT = /^\W*(?:следующ(?:ая|ий|ую)\s+(?:серия|серию|эпизод)|next\s+(?:episode|ep\.?)|次の?(?:話|エピソード))\W*$/iu;
-const PREVIOUS = /^\W*(?:предыдущ(?:ая|ий|ую)\s+(?:серия|серию|эпизод)|prev(?:ious)?\s+(?:episode|ep\.?)|前の?(?:話|エピソード))\W*$/iu;
+const NEXT = /^\W*(?:следующ(?:ая|ий|ую)\s+(?:серия|серию|эпизод)|next\s+(?:episode|ep\.?)|n(?:ä|ae)chste\s+(?:folge|episode)|(?:siguiente|pr[oó]ximo)\s+(?:episodio|epis[oó]dio|cap[ií]tulo)|(?:prossim|successiv)o\s+episodio|[eé]pisode\s+suivant|次の?(?:話|エピソード))\W*$/iu;
+const PREVIOUS = /^\W*(?:предыдущ(?:ая|ий|ую)\s+(?:серия|серию|эпизод)|prev(?:ious)?\s+(?:episode|ep\.?)|(?:vorherige|letzte)\s+(?:folge|episode)|anterior\s+(?:episodio|epis[oó]dio|cap[ií]tulo)|(?:episodio|epis[oó]dio|cap[ií]tulo)\s+(?:anterior|precedente)|[eé]pisode\s+pr[eé]c[eé]dent|前の?(?:話|エピソード))\W*$/iu;
 
-const EPISODE = /^(?:(\d{1,4})(?:-?я)?\s*(?:серия|эпизод|episode)|(?:серия|эпизод|episode|ep\.?)\s*(\d{1,4}))$/iu;
+const EPISODE = /^(?:(\d{1,4})(?:-?я)?\s*(?:серия|эпизод|episode)|(?:серия|эпизод|episode|episodio|epis[oó]dio|folge|cap[ií]tulo|ep\.?)\s*(\d{1,4}))$/iu;
 
 /** Номер серии, которую открывает этот элемент. */
 function numberOf(element: Element): number | null {
@@ -89,9 +89,10 @@ function fromList(doc: Document, current: number, step: Step): HTMLElement | nul
 /** «5 серия» и «Эпизод 5» – понятно и без имени класса. */
 function fromWords(doc: Document, current: number, step: Step): HTMLElement | null {
   const items = new Map<number, HTMLElement>();
-  for (const item of Array.from(doc.querySelectorAll<HTMLElement>('a[href], button, [role="button"], [onclick], li')).slice(0, 4000)) {
-    if (item.childElementCount > 3) continue;
-    const text = clean(item.textContent);
+  for (const item of Array.from(doc.querySelectorAll<HTMLElement>('a[href], button, [role="button"], [onclick], li, pjsdiv')).slice(0, 4000)) {
+    // Список внутри Playerjs: «25:40 Серия 01», длительность вплотную к названию. Подпись там щелчков не ловит, ловит плашка вокруг.
+    if (item.childElementCount > 5 || item.style.pointerEvents === 'none') continue;
+    const text = clean(item.textContent).replace(/^(?:\d{1,2}:)?\d{1,2}:\d{2}\s*/, '');
     const value = text.length < 24 ? EPISODE.exec(text) : null;
     if (value && !items.has(Number(value[1] ?? value[2]))) items.set(Number(value[1] ?? value[2]), item);
   }
@@ -125,6 +126,26 @@ function fromButtons(doc: Document, step: Step): HTMLElement | null {
   return null;
 }
 
+const ICON = {
+  next: '[class*="next-ep" i], [class*="nextep" i], [class*="ep-next" i], [class*="skip-forward" i], [class*="track-next" i], [class*="skip-next" i], [class*="skip_next" i]',
+  previous: '[class*="prev-ep" i], [class*="previous-ep" i], [class*="prevep" i], [class*="ep-prev" i], [class*="skip-back" i], [class*="track-prev" i], [class*="skip-prev" i], [class*="skip_prev" i]',
+};
+/** Перемотка и пропуск заставки рисуются похоже. */
+const SEEK = /\d\s*(?:с|сек\S*|s|sec\S*)?$|секунд|second|intro|outro|opening|ending|опенинг|эндинг|заставк/iu;
+
+/** Значок «дальше» без слов: подписан он бывает названием серии. Верим ему только в самом плеере: такие же стрелки у каруселей. */
+function fromIcons(doc: Document, step: Step): HTMLElement | null {
+  for (const icon of Array.from(doc.querySelectorAll(step > 0 ? ICON.next : ICON.previous)).slice(0, 40)) {
+    const button = icon.closest<HTMLElement>('button, a[href], [role="button"]') ?? icon.querySelector<HTMLElement>('button, a[href], [role="button"]');
+    if (!button || !usable(button)) continue;
+    if ([button.textContent, button.getAttribute('aria-label'), button.title].some((text) => text && SEEK.test(clean(text)))) continue;
+    let around: Element | null = button;
+    for (let up = 0; up < 10 && around && around !== doc.body && !around.querySelector('video'); up += 1) around = around.parentElement;
+    if (around && around !== doc.body && around.querySelector('video')) return button;
+  }
+  return null;
+}
+
 /**
  * Что сделать, чтобы открылась соседняя серия; null – такой нет или её не видно.
  * @param by 'number' – там, где виден номер серии, 'words' – кнопкой «Следующая серия».
@@ -132,7 +153,7 @@ function fromButtons(doc: Document, step: Step): HTMLElement | null {
 export function findStep(doc: Document, current: number, step: Step, by: StepBy): (() => void) | null {
   const chosen = by === 'number' ? fromSelect(doc, current, step) : null;
   if (chosen) return chosen;
-  const element = by === 'words' ? fromButtons(doc, step) : (fromList(doc, current, step) ?? fromLinks(doc, current, step) ?? fromWords(doc, current, step));
+  const element = by === 'words' ? (fromButtons(doc, step) ?? fromIcons(doc, step)) : (fromList(doc, current, step) ?? fromLinks(doc, current, step) ?? fromWords(doc, current, step));
   if (!element) return null;
   return () => {
     // В новой вкладке марафона не вышло бы.

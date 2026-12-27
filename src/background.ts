@@ -1,5 +1,5 @@
 import { bare, pickAnime, type CatalogAnime } from './shared/catalog';
-import type { RawMark } from './shared/marks';
+import { rawFromLiberty, type LibertyEpisode, type RawMark } from './shared/marks';
 import type { FilmNotice, FindRequest, FoundAnime, MarksRequest, MarksResponse, Pending, TabRequest, TopRequest } from './shared/messages';
 
 const API = 'https://api.aniskip.com/v2/skip-times';
@@ -13,52 +13,113 @@ interface Cached {
   marks: RawMark[];
 }
 
+/** Базы просят не частить: ждём, сколько сказали, иначе вся серия осталась бы без меток. */
+async function request(url: string, init: RequestInit = {}): Promise<Response> {
+  for (let tries = 0; ; tries += 1) {
+    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000), credentials: 'omit' });
+    if (response.status !== 429 || tries === 3) return response;
+    const pause = Number(response.headers.get('retry-after')) || 2;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pause, 25) * 1000 + 500));
+  }
+}
+
 async function ask(malId: number, episode: number, length: number): Promise<RawMark[]> {
   const query = [...TYPES.map((type) => `types[]=${type}`), `episodeLength=${length}`].join('&');
-  const response = await fetch(`${API}/${malId}/${episode}?${query}`, { signal: AbortSignal.timeout(10_000), credentials: 'omit' });
+  const response = await request(`${API}/${malId}/${episode}?${query}`);
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`AniSkip: ${response.status}`);
   const body = (await response.json()) as { found?: boolean; results?: RawMark[] };
   return body.found ? (body.results ?? []) : [];
 }
 
-async function marks({ malId, episode, duration }: MarksRequest): Promise<RawMark[]> {
-  const key = `aniskip:${malId}:${episode}:${Math.round(duration)}`;
+/* ---------------------------------- AniLiberty ---------------------------------- */
+
+const LIBERTY = 'https://aniliberty.top/api/v1';
+
+async function json<T>(url: string): Promise<T> {
+  const response = await request(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return (await response.json()) as T;
+}
+
+interface Release {
+  id: number;
+  mal?: { id?: number } | null;
+  shikimori?: { id?: number } | null;
+}
+
+/** Серии аниме, которые озвучили в AniLiberty: у каждой записаны длина, опенинг и эндинг. */
+async function libertyEpisodes(malId: number, titles: string[], episode: number): Promise<LibertyEpisode[]> {
+  const key = `liberty:${malId}`;
+  const cached = (await chrome.storage.local.get(key))[key] as { at: number; episodes: LibertyEpisode[] } | undefined;
+  const complete = cached?.episodes.some(({ ordinal }) => ordinal === episode);
+  if (cached && Date.now() - cached.at < (complete ? KEEP.found : KEEP.empty)) return cached.episodes;
+  let release: Release | undefined;
+  for (const title of [...new Set(titles.map(bare))].filter((name) => name.length > 1).slice(0, 2)) {
+    // Номер на MyAnimeList у них свой, поэтому сезоны не перепутать.
+    release = (await json<Release[]>(`${LIBERTY}/app/search/releases?${new URLSearchParams({ query: title })}`)).find(({ mal, shikimori }) => mal?.id === malId || shikimori?.id === malId);
+    if (release) break;
+  }
+  const full = release ? (await json<{ episodes?: LibertyEpisode[] }>(`${LIBERTY}/anime/releases/${release.id}`)).episodes : [];
+  const episodes = (full ?? []).map(({ ordinal, duration, opening, ending }) => ({ ordinal, duration, opening, ending }));
+  await chrome.storage.local.set({ [key]: { at: Date.now(), episodes } });
+  return episodes;
+}
+
+/* ------------------------------------ метки ------------------------------------ */
+
+/** Одна база отвечает сразу, другая просит подождать: больше этого серию без меток не держим. */
+const PATIENCE_MS = 5000;
+
+async function marks({ malId, titles, episode, duration }: MarksRequest): Promise<MarksResponse> {
+  const key = `marks:${malId}:${episode}:${Math.round(duration)}`;
   const cached = (await chrome.storage.local.get(key))[key] as Cached | undefined;
-  if (cached && Date.now() - cached.at < (cached.marks.length ? KEEP.found : KEEP.empty)) return cached.marks;
+  if (cached && Date.now() - cached.at < (cached.marks.length ? KEEP.found : KEEP.empty)) return { marks: cached.marks, later: false };
   // По точной длине база отдаёт метки этой версии, с нулём – самые популярные. Нужны оба ответа.
-  const answers = await Promise.all([ask(malId, episode, duration), ask(malId, episode, 0)]);
-  const found = answers.flat();
-  await chrome.storage.local.set({ [key]: { at: Date.now(), marks: found } satisfies Cached });
-  return found;
+  const bases = [
+    Promise.all([ask(malId, episode, duration), ask(malId, episode, 0)]).then((answers) => answers.flat()),
+    libertyEpisodes(malId, titles, episode).then((episodes) => rawFromLiberty(episodes, episode)),
+  ];
+  const ready: RawMark[] = [];
+  let answered = 0;
+  const all = Promise.allSettled(bases.map((base) => base.then((marks) => {
+    ready.push(...marks);
+    answered += 1;
+  }))).then(async () => {
+    if (answered === bases.length) await chrome.storage.local.set({ [key]: { at: Date.now(), marks: ready } satisfies Cached });
+  });
+  await Promise.race([all, new Promise((resolve) => setTimeout(resolve, PATIENCE_MS))]);
+  // Одна из баз не ответила – отдаём, что есть, и ничего не запоминаем: к следующему вопросу она может и ответить.
+  return { marks: [...ready], later: answered < bases.length };
 }
 
 /* ------------------------------ какое это аниме ------------------------------ */
 
-const CATALOG = 'https://shikimori.io/api/animes';
+const CATALOG = 'https://shikimori.io/api/graphql';
+const QUERY = 'query($search: String!) { animes(search: $search, limit: 30) { malId name russian english synonyms kind episodes } }';
 
 async function search(title: string): Promise<CatalogAnime[]> {
-  const query = new URLSearchParams({ search: title, limit: '30' });
-  const response = await fetch(`${CATALOG}?${query}`, { signal: AbortSignal.timeout(10_000), credentials: 'omit' });
+  const response = await request(CATALOG, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables: { search: title } }) });
   if (!response.ok) throw new Error(`Shikimori: ${response.status}`);
-  return ((await response.json()) as CatalogAnime[]).filter(({ kind }) => !/^(?:music|pv|cm)$/.test(kind ?? ''));
+  const { data } = (await response.json()) as { data?: { animes: Array<Omit<CatalogAnime, 'id'> & { malId: string | null }> } };
+  if (!data) throw new Error('Shikimori: нет ответа');
+  return data.animes.filter(({ malId, kind }) => malId && !/^(?:music|pv|cm)$/.test(kind ?? '')).map(({ malId, ...anime }) => ({ ...anime, id: Number(malId) }));
 }
 
 async function find({ titles, season, episode }: FindRequest): Promise<FoundAnime | null> {
-  const key = `anime:${JSON.stringify([titles, season])}`;
+  const key = `titles:${JSON.stringify([titles, season])}`;
   const cached = (await chrome.storage.local.get(key))[key] as { at: number; list: CatalogAnime[] } | undefined;
   let list = cached && Date.now() - cached.at < (cached.list.length ? 4 * KEEP.found : KEEP.empty) ? cached.list : null;
   if (!list) {
     list = [];
-    for (const title of [...new Set(titles.map(bare))].filter((name) => name.length > 1).slice(0, 3)) {
+    for (const title of [...new Set(titles.map(bare))].filter((name) => name.length > 1 && !/^[\da-f\s-]{24,}$/i.test(name)).slice(0, 3)) {
       list.push(...(await search(title)));
       if (pickAnime(list, titles, season, episode)?.sure) break;
     }
-    list = list.map(({ id, name, russian, kind, episodes }) => ({ id, name, russian, kind, episodes }));
     await chrome.storage.local.set({ [key]: { at: Date.now(), list } });
   }
   const picked = pickAnime(list, titles, season, episode);
-  return picked && { malId: picked.anime.id, title: picked.anime.russian || picked.anime.name, episodes: picked.anime.episodes ?? 0, sure: picked.sure };
+  return picked && { malId: picked.anime.id, title: picked.anime.russian || picked.anime.name, name: picked.anime.name, episodes: picked.anime.episodes ?? 0, sure: picked.sure };
 }
 
 /* ------------------- переход между страницами и полный экран ------------------- */
@@ -123,7 +184,7 @@ chrome.tabs.onUpdated.addListener((tabId, { status }) => {
 /* ----------------------------------- просьбы ----------------------------------- */
 
 async function answer(message: MarksRequest | FindRequest | TopRequest | TabRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
-  if (message.type === 'anirun:marks') return marks(message).then((found): MarksResponse => ({ marks: found }), (error: unknown): MarksResponse => ({ error: String(error) }));
+  if (message.type === 'anirun:marks') return marks(message).catch((error: unknown): MarksResponse => ({ error: String(error) }));
   if (message.type === 'anirun:find') return find(message);
   const { tab } = sender;
   if (tab?.id === undefined) return null;

@@ -10,6 +10,8 @@ export interface Series {
   id: number;
   malId: number;
   title: string;
+  /** Все известные названия: по ним ищутся метки. */
+  names: string[];
   episodes: Episode[];
 }
 
@@ -61,7 +63,7 @@ export async function loadSeries(id: number, currentEpisode: number): Promise<Se
     type: episode.episodeType,
     active: episode.isActive === 1,
   }));
-  return { id, malId: data.myAnimeListId || 0, title: data.titles?.ru || data.titles?.romaji || data.title, episodes: sameKind(all, currentEpisode) };
+  return { id, malId: data.myAnimeListId || 0, title: data.titles?.ru || data.titles?.romaji || data.title, names: [data.titles?.ru, data.titles?.romaji].filter((name): name is string => Boolean(name)), episodes: sameKind(all, currentEpisode) };
 }
 
 export async function loadTranslations(episodeId: number): Promise<Translation[]> {

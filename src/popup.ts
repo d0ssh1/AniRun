@@ -53,12 +53,19 @@ document.body.append(
     { className: 'keys' },
     ...keys.map(([text, caps]) => el(document, 'div', {}, text, el(document, 'span', {}, ...caps.map((textContent) => el(document, 'kbd', { textContent }))))),
   ),
-  el(document, 'footer', {}, el(document, 'span', { textContent: `AniRun ${chrome.runtime.getManifest().version}` }), el(document, 'span', { textContent: 'Метки из базы AniSkip' })),
+  el(document, 'footer', {}, el(document, 'span', { textContent: `AniRun ${chrome.runtime.getManifest().version}` }), el(document, 'span', { textContent: 'Метки: AniSkip, AniLiberty' })),
 );
 
+const NO_MARKS: Record<NonNullable<Status['search']>, string> = {
+  looking: 'Ищем опенинг и эндинг…',
+  done: 'Опенинг и эндинг в этой серии не отмечены',
+  failed: 'Не удалось узнать, где опенинг и эндинг',
+  unknown: 'Не узнали аниме, поэтому опенинг и эндинг не найти',
+};
+
 /** Та же полоса, что под видео: где в серии опенинг и эндинг. */
-function timeline({ duration, marks }: Status): HTMLElement[] {
-  if (!marks.length || !(duration > 0)) return [el(document, 'p', { className: 'none', textContent: 'Опенинг и эндинг не отмечены' })];
+function timeline({ duration, marks, search = 'done' }: Status): HTMLElement[] {
+  if (!marks.length || !(duration > 0)) return [el(document, 'p', { className: 'none', textContent: NO_MARKS[search] })];
   const pieces = marks.map(({ start, end }) => {
     const piece = el(document, 'i');
     piece.style.left = `${(start / duration) * 100}%`;

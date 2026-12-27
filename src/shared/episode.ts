@@ -77,7 +77,7 @@ const SEASONS = [
   rx('сезон\\s*№?\\s*(\\d{1,2})(?!\\d)'),
   rx('(?<!\\p{L})(?:ТВ|TV)\\s*-\\s*(\\d{1,2})(?!\\d)'),
   rx('(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)\\s+season'),
-  rx('season\\s*[-_]?\\s*(\\d{1,2})(?!\\d)'),
+  rx('(?:season|staffel|saison|stagione|temporada)\\s*[-_]?\\s*(\\d{1,2})(?!\\d)'),
   rx(`第\\s*${CJK_NUM}\\s*(?:期|シーズン|シリーズ|季)`),
   rx('(?:シーズン|シリーズ)\\s*(\\d{1,2})'),
   rx('(?<!\\d)(\\d{1,2})期'),
@@ -87,7 +87,7 @@ const SEASONS = [
 const EPISODES = [
   rx(`(?:серия|эпизод)\\s*№?\\s*${NUM}(?!\\d)`),
   rx(`(?<!\\d)${NUM}\\s*(?:-?\\s*[яй])?\\s*(?:серия|эпизод)(?!\\p{L})`),
-  rx(`(?<!\\p{L})(?:episode|episodio|épisode|episódio|folge|odcinek|bölüm|eps|ep)\\s*[.:#_-]?\\s*${NUM}(?!\\d)`),
+  rx(`(?<!\\p{L})(?:episode|episodio|épisode|episódio|folge|cap[ií]tulo|puntata|odcinek|bölüm|eps|ep)\\s*[.:#_-]?\\s*${NUM}(?!\\d)`),
   rx(`第\\s*${CJK_NUM}\\s*(?:話|话|集|回|夜|幕)`),
   rx(`(?<!\\d)${NUM}\\s*(?:話|话|集|화)`),
   rx(`(?<![\\p{L}\\p{N}])E${NUM}(?![\\p{L}\\p{N}])`),
@@ -148,11 +148,11 @@ const URL_SEASON = [
   /(?<![a-z])s(\d{1,2})[-_]?(?:e|ep|episode)[-_]?\d/i,
   /(?<![a-z\d])(\d{1,2})(?:st|nd|rd|th)[-_](?:season|sezon)(?![a-z])/i,
   /(?<!\d)(\d{1,2})[-_]sezon(?![a-z])/i,
-  /(?<![a-z])(?:season|sezon|saison)[-_/=]?(\d{1,2})(?!\d)/i,
+  /(?<![a-z])(?:season|sezon|saison|staffel|stagione|temporada)[-_/=]?(\d{1,2})(?!\d)/i,
 ];
 const URL_EPISODE = [
   /(?<![a-z])s\d{1,2}[-_]?e(\d{1,4})(?!\d)/i,
-  /(?<![a-z])(?:episode|episod|epizod|ep|seriya|seria|serija|seriia)[-_/=]?(\d{1,4})(?!\d)/i,
+  /(?<![a-z])(?:episode|episodio|episod|epizod|capitulo|folge|ep|seriya|seria|serija|seriia)[-_/=]?(\d{1,4})(?!\d)/i,
   /(?<!\d)(\d{1,4})[-_](?:seriya|seria|serija|seriia|epizod|episode)(?![a-z])/i,
 ];
 /** Номера больше этого в адресе — внутренние номера сайта, а не серии. */
@@ -434,9 +434,9 @@ export function siteOf(url: string): string {
 
 const GENERIC = /^(?:watch|video|videos|anime|animes|play|player|embed|tv|series|serial|serialy|season|episode|ep|online|movie|title|item|shows?|titles|release|releases|catalog|ru|en|html?|php|index)$/i;
 
-const SEASON_SLUG = /(?:season|sezon)[-_/]?\d{1,2}(?=[^\d]|$)|(?<![a-z])s\d{1,2}(?=[-_/]|e\d|$)/gi;
+const SEASON_SLUG = /(?:season|sezon|saison|staffel|stagione|temporada)[-_/]?\d{1,2}(?=[^\d]|$)|(?<![a-z])s\d{1,2}(?=[-_/]|e\d|$)/gi;
 const EPISODE_SLUG =
-  /(?<![a-z])(?:episode|episod|epizod|ep|seriya|seria|serija|seriia|e)[-_/]?\d{1,4}(?!\d)|(?<!\d)\d{1,4}[-_](?:seriya|seria|serija|seriia|epizod|episode)(?![a-z])/gi;
+  /(?<![a-z])(?:episode|episodio|episod|epizod|capitulo|folge|ep|seriya|seria|serija|seriia|e)[-_/]?\d{1,4}(?!\d)|(?<!\d)\d{1,4}[-_](?:seriya|seria|serija|seriia|epizod|episode)(?![a-z])/gi;
 
 /** Остаток адреса после раздела сериала — это серия: «5», «season-2/episode-5», «ona-6-seriya-388016». */
 export function isEpisodePath(rest: string): boolean {

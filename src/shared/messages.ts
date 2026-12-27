@@ -1,14 +1,17 @@
 import type { PageInfo } from './episode';
 import type { Mark, RawMark } from './marks';
 
-/** Страница просит фон спросить AniSkip: ответы кэшируются на всё расширение. */
+/** Страница просит фон спросить базы меток: ответы кэшируются на всё расширение. */
 export interface MarksRequest {
   type: 'anirun:marks';
   malId: number;
+  /** Под какими названиями искать: русское и латиницей. */
+  titles: string[];
   episode: number;
   duration: number;
 }
-export type MarksResponse = { marks: RawMark[] } | { error: string };
+/** later – одна из баз ещё не ответила: стоит спросить снова. */
+export type MarksResponse = { marks: RawMark[]; later: boolean } | { error: string };
 
 /** Что это за аниме: названия со страницы – в номер MyAnimeList. */
 export interface FindRequest {
@@ -20,6 +23,8 @@ export interface FindRequest {
 export interface FoundAnime {
   malId: number;
   title: string;
+  /** Название латиницей. */
+  name: string;
   episodes: number;
   /** Название совпало уверенно; иначе метки только предлагаем. */
   sure: boolean;
@@ -71,12 +76,17 @@ export interface FilmNotice {
 
 /** Окошко спрашивает страницу, что сейчас идёт. */
 export const STATUS_MESSAGE = 'anirun:status';
+/** Ищем, базы ответили, не ответили, аниме не узнали. */
+export type MarkSearch = 'looking' | 'done' | 'failed' | 'unknown';
+
 export interface Status {
   title: string;
   /** «Серия 2 из 12». */
   line: string;
   duration: number;
   marks: Mark[];
+  /** Почему меток может не быть. */
+  search?: MarkSearch;
   /** Чужой сайт: можно включить или выключить на нём работу. */
   site?: { host: string; on: boolean };
 }

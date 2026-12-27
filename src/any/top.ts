@@ -12,7 +12,7 @@ export async function answerTop(ask: TopAsk): Promise<TopPage | boolean> {
     const info = pageInfo();
     const about = document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ?? '';
     const words = [...info.titles, about].join(' ');
-    return { info, host: siteHost(), on: siteOn(await loadSettings(), siteHost(), words) };
+    return { info, host: siteHost(), on: siteOn(await loadSettings(), siteHost(), words, location.pathname) };
   }
   const go = findStep(document, ask.episode, ask.step, ask.by);
   if (go && ask.do === 'open') go();

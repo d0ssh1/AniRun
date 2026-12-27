@@ -3,11 +3,15 @@ import { Overlay } from '../player/overlay';
 import { Skipper, type NextUp, type SkipHost } from '../player/skipper';
 import { clock } from '../shared/episodes';
 import { cleanMarks, type Kind, type Mark } from '../shared/marks';
-import type { FoundAnime, MarksRequest, MarksResponse, Pending, Status } from '../shared/messages';
-import { remember, resumeAt, saveMemory, type SeriesMemory, type Settings, type SkipMode } from '../shared/settings';
+import type { FoundAnime, MarkSearch, MarksRequest, MarksResponse, Pending, Status } from '../shared/messages';
+import { alive, remember, resumeAt, saveMemory, type SeriesMemory, type Settings, type SkipMode } from '../shared/settings';
+import { joinMarks } from '../shared/own-marks';
+import { askPlayer } from './ask-player';
 import { Float, layerParent } from './float';
+import { covered } from './rivals';
 import { rootOf } from './roots';
 import type { Step } from './steps';
+import { Timeline } from './timeline';
 
 /** Что идёт. Без anime работают только место в серии и переходы. */
 export interface Playing {
@@ -27,13 +31,19 @@ const SITE_TURN_MS = 1500;
 /** Списки серий подгружаются не сразу и меняются редко. */
 const LOOK_MS = [0, 4000, 15_000];
 const LOOK_AGAIN_MS = 60_000;
+/** Позже говорить, что меток нет, уже некстати. */
+const TELL_S = 60;
+/** Нет сети или база занята: спрашиваем ещё. */
+const ASK_AGAIN_MS = [0, 5000, 30_000, 120_000];
 
 export class Session implements SkipHost {
   readonly overlay: Overlay;
   private readonly skipper: Skipper;
   private readonly float: Float;
+  private readonly timeline: Timeline;
   private readonly undo: Array<() => void> = [];
   private marks: Mark[] = [];
+  private search: MarkSearch = 'looking';
   private hasNext = false;
   private settled = false;
   private savedAt = 0;
@@ -51,11 +61,14 @@ export class Session implements SkipHost {
     private readonly travel: Travel,
     arrived: Pending | null,
     film: boolean,
+    /** С какого момента плеер занят этой серией: то, что он скачал раньше, – про другую. */
+    private readonly since = 0,
   ) {
     this.src = video.currentSrc;
     this.length = video.duration;
     this.overlay = new Overlay({ doc: document, player: layerParent(video) });
     this.float = new Float(video, this.overlay);
+    this.timeline = new Timeline(video, this.overlay.host);
     this.skipper = new Skipper(this);
     this.on(video, 'timeupdate', () => this.tick());
     this.on(video, 'seeked', () => this.tick());
@@ -120,21 +133,77 @@ export class Session implements SkipHost {
     this.float.place();
   }
 
+  /** Метки самого плеера точнее, чего он не знает – берём из базы. */
   private async loadMarks(): Promise<void> {
+    let own: Mark[] | null = null;
+    let base: Mark[] = [];
+    const show = (): void => {
+      if (own && own.length + base.length > 0) this.useMarks(joinMarks(own, base));
+    };
+    const asked = this.baseMarks((marks) => {
+      base = marks;
+      show();
+    });
+    // Ответ своего сервера плеер получает иногда позже, чем начинает грузить видео: спрашиваем дважды.
+    for (const pause of [0, 3000]) {
+      if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+      if (this.stopped) return;
+      own = await askPlayer(this.duration, this.since).catch(() => []);
+      show();
+      if (own.length) break;
+    }
+    this.search = await asked;
+    if (this.search === 'done' && !this.marks.length && this.playing.anime?.sure) await this.tellNone();
+  }
+
+  /** Молчание не отличить от поломки, поэтому один раз на сериал говорим, что пропускать нечего. */
+  private async tellNone(): Promise<void> {
+    if (this.memory.told) return;
+    // Реклама и пауза не в счёт: ждём первой минуты самой серии.
+    for (let watched = 0; watched < TELL_S; ) {
+      if (this.stopped || this.leaving || !this.same) return;
+      const watching = this.settled && !this.video.paused && this.ready;
+      if (watching && !this.overlay.busy) {
+        this.memory.told = true;
+        this.save();
+        this.say('Опенинг и эндинг в этой серии не отмечены', undefined, 4000);
+        return;
+      }
+      if (watching) watched += 1;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  private async baseMarks(use: (marks: Mark[]) => void): Promise<MarkSearch> {
     const { anime, episode } = this.playing;
     const { duration } = this;
-    if (!anime || !Number.isInteger(episode)) return;
-    try {
-      const request: MarksRequest = { type: 'anirun:marks', malId: anime.malId, episode, duration };
-      const response = (await chrome.runtime.sendMessage(request)) as MarksResponse;
-      if (this.stopped || !('marks' in response)) return;
+    if (!anime) return 'unknown';
+    if (!Number.isInteger(episode)) return 'done';
+    for (const pause of ASK_AGAIN_MS) {
+      if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+      if (this.stopped || !alive()) return 'failed';
+      const request: MarksRequest = { type: 'anirun:marks', malId: anime.malId, titles: [anime.title, anime.name], episode, duration };
+      const response = (await chrome.runtime.sendMessage(request).catch(() => null)) as MarksResponse | null;
       // Не уверены в самом аниме – не уверены и в метках.
-      this.marks = cleanMarks(response.marks, duration).map((mark) => ({ ...mark, sure: mark.sure && anime.sure }));
-      this.skipper.setMarks(this.marks);
-      this.tick();
-    } catch {
-      // Расширение обновили или нет сети: обойдёмся без меток.
+      if (!response || !('marks' in response)) {
+        this.search = 'failed';
+        continue;
+      }
+      const marks = cleanMarks(response.marks, duration).map((mark) => ({ ...mark, sure: mark.sure && anime.sure }));
+      if (marks.length) use(marks);
+      if (!response.later) return 'done';
+      this.search = 'failed';
     }
+    return 'failed';
+  }
+
+  private useMarks(marks: Mark[]): void {
+    // То же самое второй раз отменило бы выбор зрителя.
+    if (this.stopped || !this.same || JSON.stringify(marks) === JSON.stringify(this.marks)) return;
+    this.marks = marks;
+    this.skipper.setMarks(marks);
+    this.timeline.setMarks(marks);
+    this.tick();
   }
 
   private async look(): Promise<void> {
@@ -148,7 +217,8 @@ export class Session implements SkipHost {
   }
 
   get ready(): boolean {
-    return this.video.readyState >= 3;
+    // Под рекламой заливки не видно: отказаться от пропуска было бы нельзя.
+    return this.video.readyState >= 3 && !covered(this.video);
   }
 
   modeOf(kind: Kind): SkipMode {
@@ -230,7 +300,7 @@ export class Session implements SkipHost {
 
   status(): Status {
     const { title, episode, anime } = this.playing;
-    return { title, line: anime?.episodes ? `Серия ${episode} из ${anime.episodes}` : `Серия ${episode}`, duration: this.duration, marks: this.marks.filter((mark) => mark.kind !== 'recap') };
+    return { title, line: anime?.episodes ? `Серия ${episode} из ${anime.episodes}` : `Серия ${episode}`, duration: this.duration, marks: this.marks.filter((mark) => mark.kind !== 'recap'), search: this.search };
   }
 
   /** @param keep записать место; незачем, если серию узнали неверно. */
@@ -241,6 +311,7 @@ export class Session implements SkipHost {
     this.skipper.cancel();
     for (const undo of this.undo.splice(0)) undo();
     this.float.remove();
+    this.timeline.remove();
     this.overlay.remove();
   }
 }

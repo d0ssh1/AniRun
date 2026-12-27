@@ -16,9 +16,9 @@ const TOP = window === window.top;
 const TICK_MS = 1000;
 /** Короче – реклама, трейлер или ролик, а не серия. */
 const MIN_S = 180;
-/** Страница обновляет подсветку серии не сразу после видео: перечитываем её ещё несколько раз. */
 /** Позже кнопку запуска уже не ищем. */
 const NUDGE_MS = 30_000;
+/** Страница обновляет подсветку серии не сразу после видео: перечитываем её ещё несколько раз. */
 const REREAD_MS = [0, 1500, 4000, 10_000];
 /** Большие кнопки запуска: без них у некоторых плееров и видео на странице нет. */
 const PLAY = '.vjs-big-play-button, .jw-display-icon-display, .plyr__control--overlaid, .play_button, .art-control-play, [class*="big-play" i], [class*="play-overlay" i]';
@@ -27,9 +27,14 @@ let session: Session | null = null;
 /** Видео, которым уже занимаемся: другое видео или другая страница – разбираемся заново. */
 let sign: { src: string; duration: number; href: string } | null = null;
 let round = 0;
+/** Когда плеер взялся за это видео и за прежнее: что он скачал раньше прежнего – не про эту серию. */
+let took = { src: '', at: 0, since: 0 };
 let page: TopPage | null = null;
 let filmKey: string | null = null;
 let nudged = false;
+let nudgeUntil = NUDGE_MS;
+/** Серию сменили мы, а страница осталась прежней. */
+let movedHere = false;
 /** Плеер во фрейме спрашивал о странице: значит, он есть. */
 let asked = false;
 
@@ -51,13 +56,16 @@ function hidden(): Array<Document | ShadowRoot> {
   return known;
 }
 
+/** Ролик сбоку страницы: реклама и анонсы тоже бывают длинными, но серию в таком окошке не смотрят. */
+const isAside = (width: number): boolean => width < 420 && width < window.outerWidth * 0.4;
+
 function longest(videos: Iterable<HTMLVideoElement>): HTMLVideoElement | null {
   let best: HTMLVideoElement | null = null;
   let size = 60_000;
   for (const video of videos) {
     if (!(video.duration >= MIN_S) || !Number.isFinite(video.duration)) continue;
     const { width, height } = video.getBoundingClientRect();
-    if (width * height <= size) continue;
+    if (width * height <= size || isAside(width)) continue;
     best = video;
     size = width * height;
   }
@@ -75,6 +83,40 @@ const mainVideo = (): HTMLVideoElement | null =>
  * Среди равных первым идёт сам плеер: он меняет серию, не трогая страницу.
  */
 async function step(todo: 'look' | 'open', episode: number, to: 1 | -1): Promise<boolean> {
+  if (await stepNow(todo, episode, to)) return true;
+  // Кнопка в самом плеере бывает на странице, только пока видна его панель: показываем панель, как от движения мыши.
+  const src = session?.video.currentSrc ?? '';
+  const known = woken.src === src;
+  if (todo === 'look' && known && woken.tries >= WAKES) return to === 1 && woken.found;
+  woken = { src, tries: known ? woken.tries + 1 : 1, found: known && woken.found };
+  if (!wake()) return false;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const found = await stepNow(todo, episode, to);
+  if (to === 1 && found) woken = { src, tries: WAKES, found };
+  return found;
+}
+
+const WAKES = 3;
+/** Нашлась ли кнопка после показа панели: ради проверки мелькать ею всю серию незачем. */
+let woken = { src: '', tries: 0, found: false };
+
+function wake(): boolean {
+  const video = session?.video;
+  if (!video) return false;
+  const { left, top, width, height } = video.getBoundingClientRect();
+  const at = { clientX: left + width / 2, clientY: top + height / 2, bubbles: true, composed: true };
+  const root = video.getRootNode() as Document | ShadowRoot;
+  const target = root.elementFromPoint(at.clientX, at.clientY) ?? video;
+  // Поверх лежит чужой фрейм – его не разбудить.
+  if (target.localName === 'iframe') return false;
+  for (const shift of [0, 6]) {
+    target.dispatchEvent(new PointerEvent('pointermove', { ...at, clientX: at.clientX + shift, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mousemove', { ...at, clientX: at.clientX + shift }));
+  }
+  return true;
+}
+
+async function stepNow(todo: 'look' | 'open', episode: number, to: 1 | -1): Promise<boolean> {
   for (const by of ['number', 'words'] as const) {
     const own = findStep(document, episode, to, by);
     if (own) {
@@ -93,6 +135,10 @@ const travel: Travel = {
   async open(episode, to, why) {
     // Страница сейчас покажет новую серию, а видео ещё старое: не перечитываем её.
     round += 1;
+    // Сайт может сменить серию без загрузки страницы: ждать запуска начинаем заново.
+    nudged = false;
+    movedHere = true;
+    nudgeUntil = performance.now() + NUDGE_MS;
     const full = document.fullscreenElement !== null || filmKey !== null;
     await send({ type: 'anirun:leaving', pending: { why, full, from: episode, to: episode + to } });
     return step('open', episode, to);
@@ -111,13 +157,54 @@ async function arrive(video: HTMLVideoElement): Promise<Pending | null> {
   return pending;
 }
 
+/** Кнопка запуска без узнаваемого имени: плеер стоит с пустым видео и ждёт щелчка по середине. */
+function middle(): HTMLElement | null {
+  if (performance.now() < 3000) return null;
+  for (const root of [document, ...known]) {
+    for (const video of Array.from(root.querySelectorAll('video'))) {
+      if (!video.paused || video.duration > 0) continue;
+      let box = video.getBoundingClientRect();
+      // До запуска видео бывает нулевого размера: во фрейме плеера середина и так известна.
+      if (box.width < 200 && !TOP) box = new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+      if (box.width < 200 || isAside(box.width)) continue;
+      const top = root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      // Ссылка поверх плеера – реклама, фрейм разберётся сам.
+      if (top instanceof HTMLElement && !top.closest('a[href]') && top.localName !== 'iframe') return top;
+    }
+  }
+  return null;
+}
+
+/** «Смотреть» на обложке серии: видео под ней ещё не загружено. */
+function worded(): HTMLElement | null {
+  if (!document.querySelector('video')) return null;
+  return Array.from(document.querySelectorAll<HTMLElement>('button')).find((button) => /^(?:смотреть|воспроизвести|play|watch(?: now)?)$/i.test((button.textContent ?? '').trim()) && button.checkVisibility()) ?? null;
+}
+
 /** Плеер ждёт первого нажатия, а серию открыли мы: нажимаем за зрителя. */
 async function nudge(): Promise<void> {
-  if (nudged || performance.now() > NUDGE_MS) return;
-  const button = [document, ...known].map((root) => root.querySelector<HTMLElement>(PLAY)).find(Boolean);
+  if (nudged || performance.now() > nudgeUntil) return;
+  const button = [document, ...known].map((root) => root.querySelector<HTMLElement>(PLAY)).find(Boolean) ?? worded() ?? middle();
   if (!button) return;
   nudged = true;
-  if (await send<Pending>({ type: 'anirun:arrived', keep: true })) button.click();
+  if (movedHere || (await send<Pending>({ type: 'anirun:arrived', keep: true }))) button.click();
+}
+
+/** Серию открыли мы, а плеер на новой странице ниже экрана: многие и не грузятся, пока до них не долистают. */
+async function showPlayer(): Promise<void> {
+  const pending = await send<Pending>({ type: 'anirun:arrived', keep: true });
+  if (!pending || pending.full) return;
+  for (let tries = 0; tries < 20 && window.scrollY < 50; tries += 1) {
+    const sized = Array.from(document.querySelectorAll<HTMLElement>('iframe, video')).map((element) => ({ element, box: element.getBoundingClientRect() }));
+    const [player] = sized
+      .filter(({ box }) => box.height > 200 && !isAside(box.width) && box.width / box.height < 3)
+      .sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height);
+    if (player) {
+      if (player.box.top + player.box.height * 0.7 > window.innerHeight) player.element.scrollIntoView({ block: 'center' });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 /* ------------------------------------- серия ------------------------------------- */
@@ -138,8 +225,9 @@ async function recognize(video: HTMLVideoElement, mine: number): Promise<void> {
     if (moved && watched.episode === moved.from) watched.episode = moved.to;
     const now = JSON.stringify([watched.titles[0], watched.season, watched.episode]);
     if (now === before) continue;
-    before = now;
     const anime = await send<FoundAnime>({ type: 'anirun:find', titles: watched.titles.slice(0, 5), season: watched.season, episode: watched.episode });
+    // Не узнали или каталог не ответил – в следующий заход спросим ещё.
+    before = anime ? now : '';
     const { info } = page;
     const playing: Playing = {
       // Одно аниме на разных сайтах – одна память; неузнанное или сомнительное помним по адресу.
@@ -155,7 +243,7 @@ async function recognize(video: HTMLVideoElement, mine: number): Promise<void> {
     if (mine !== round) return;
     // То же видео, но серия другая: в прошлый раз страница ещё не успела обновиться.
     session?.stop(false);
-    session = new Session(video, playing, settings, memory, travel, pending, filmKey !== null);
+    session = new Session(video, playing, settings, memory, travel, pending, filmKey !== null, took.since);
   }
 }
 
@@ -178,6 +266,7 @@ function tick(): void {
   const same = sign?.src === now.src && sign.href === now.href && Math.abs(sign.duration - now.duration) < 5;
   if (same && (!session || session.video === video)) return;
   sign = now;
+  if (took.src !== now.src) took = { src: now.src, at: performance.now(), since: took.at };
   round += 1;
   // Другое видео – прежние метки уже не про него.
   drop();
@@ -279,5 +368,6 @@ onSettings((settings) => {
 });
 // Из полного экрана вышли клавишей F11.
 if (TOP) window.matchMedia('(display-mode: fullscreen)').addEventListener('change', (event) => !event.matches && filmOn() && !document.fullscreenElement && void send({ type: 'anirun:film', on: false }));
+if (TOP) void showPlayer();
 const timer = setInterval(tick, TICK_MS);
 tick();

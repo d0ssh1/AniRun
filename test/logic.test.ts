@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { borrowEnding, cleanMarks, endsEpisode, markAt, withEdits, type RawMark } from '../src/shared/marks';
+import { borrowEnding, cleanMarks, rawFromLiberty, endsEpisode, markAt, withEdits, type RawMark } from '../src/shared/marks';
+import { joinMarks, marksFrom, spansInJson, spansInLine, spansInScript } from '../src/shared/own-marks';
 import { count, pickTranslation, sameKind, span, team, type Translation } from '../src/shared/episodes';
 import { bare, pickAnime, type CatalogAnime } from '../src/shared/catalog';
 import { siteOn } from '../src/any/sites';
@@ -21,10 +22,46 @@ test('Bocchi, серия 1: эндинг в начале и опенинг в к
   assert.deepEqual(marks, []);
 });
 
-test('метка с другой версии видео – только кнопкой', () => {
-  const [mark] = cleanMarks([raw('op', 115.96, 205.96, 1460)], D);
-  assert.equal(mark?.sure, false);
+test('метка с другой версии видео не берётся: опенинг там в другом месте', () => {
+  assert.deepEqual(cleanMarks([raw('op', 115.96, 205.96, 1460)], D), []);
   assert.deepEqual(cleanMarks([raw('op', 100, 190, 1560)], D), []);
+});
+
+test('Bocchi, серия 1: настоящий опенинг знает AniLiberty', () => {
+  const skip = [raw('op', 1403.05, 1433, 1433.5574), raw('op', 115.96, 205.96, 1460), raw('ed', 7.193, 97.193, 1419.9)];
+  const liberty = rawFromLiberty([{ ordinal: 1, duration: 1421, opening: { start: 174, stop: 263 }, ending: { start: null, stop: null } }], 1);
+  assert.deepEqual(cleanMarks([...skip, ...liberty], 1421.086), [{ kind: 'op', start: 174, end: 263, sure: true }]);
+  assert.deepEqual(rawFromLiberty([{ ordinal: 1, duration: 1421 }], 2), []);
+});
+
+test('зрители спорят, где опенинг, – сам не пропускается', () => {
+  const [mark] = cleanMarks([raw('op', 60.694, 150.694, 1420), raw('op', 112.448, 201.448, 1419.9)], 1420);
+  assert.deepEqual([mark?.start, mark?.sure], [60.694, false]);
+  const [same] = cleanMarks([raw('op', 60.694, 150.694, 1420), raw('op', 62, 151, 1419.9)], 1420);
+  assert.equal(same?.sure, true);
+});
+
+const spans = (list: ReturnType<typeof marksFrom>) => list.map((m) => [m.kind, m.start, m.end]);
+
+test('метки Kodik: строка из его страницы', () => {
+  const page = (line: string) => marksFrom(spansInScript(`playerSettings.skipButton = parseSkipButton("${line}", "anime");`), 1540);
+  assert.deepEqual(spans(page('01:20-02:51,22:23-25:40')), [['op', 80, 171], ['ed', 1343, 1540]]);
+  assert.deepEqual(spans(page('00-00:35,01:35-03:14')), [['op', 95, 194]], 'заставка перед опенингом – не опенинг');
+  assert.deepEqual(page(''), []);
+});
+
+test('метки плеера в ответе его сервера', () => {
+  assert.deepEqual(spans(marksFrom(spansInJson({ sources: [{ file: 'a' }], intro: { start: 319, end: 413 }, outro: { start: 1305, end: 1392 } }), 1564)), [['op', 319, 413], ['ed', 1305, 1392]]);
+  assert.deepEqual(spans(marksFrom(spansInJson({ ordinal: 54, opening: { stop: 125, start: 15 }, ending: { stop: 1460, start: 1390 } }), 1500)), [['op', 15, 125], ['ed', 1390, 1460]]);
+  assert.deepEqual(marksFrom(spansInJson({ intro: { start: 0, end: 0 }, outro: { start: 0, end: 0 } }), 1564), [], 'нули – значит, не отмечено');
+  assert.deepEqual(marksFrom(spansInJson({ intro: { start: 10, end: 100 }, outro: { start: 2300, end: 2390 } }), 1400).map((m) => m.kind), ['op'], 'конец за концом видео');
+  assert.deepEqual(marksFrom(spansInJson({ opening: 'Ado – Odo', ending: { name: 'x' } }), 1400), []);
+});
+
+test('метки плеера главнее базы, пробелы закрывает база', () => {
+  const own = marksFrom(spansInLine('01:20-02:51'), D);
+  const base = cleanMarks([raw('op', 33, 124, 1421), raw('ed', 1324, 1417, 1421)], D);
+  assert.deepEqual(joinMarks(own, base).map((m) => [m.kind, m.start]), [['op', 80], ['ed', 1324]]);
 });
 
 test('Frieren, серия 1: mixed-op своей длины не срабатывает сам', () => {
@@ -149,4 +186,20 @@ test('соседняя серия: половинчатая раньше цел�
   assert.equal(neighbour([10, 11, 11.5, 12], 11, 1), 11.5);
   assert.equal(neighbour([10, 11, 13], 11, 1), null);
   assert.equal(neighbour([12, 11, 10], 11, -1), 10);
+});
+
+test('ответ, где лежат и другие серии: берём верхние метки, из списка не гадаем', () => {
+  const others = [{ opening: { start: 45, stop: 126 } }, { opening: { start: 200, stop: 290 } }];
+  assert.deepEqual(spansInJson({ ordinal: 54, opening: { start: 15, stop: 125 }, release: { episodes: others } }), [{ kind: 'op', start: 15, end: 125 }]);
+  assert.deepEqual(spansInJson({ episodes: others }), []);
+});
+
+test('английские названия и синонимы: на западных сайтах ромадзи нет', () => {
+  const list: CatalogAnime[] = [
+    { id: 58059, name: 'Tsue to Tsurugi no Wistoria', russian: 'Вистория: Жезл и меч', english: 'Wistoria: Wand and Sword', synonyms: ["Wistoria's Wand and Sword"], kind: 'tv', episodes: 12 },
+    { id: 63857, name: 'Tsue to Tsurugi no Wistoria Recap', english: 'Wistoria: Wand and Sword Recap', synonyms: ['Wistoria: Wand and Sword Season 2 Episode 0'], kind: 'tv_special', episodes: 1 },
+    { id: 59983, name: 'Tsue to Tsurugi no Wistoria Season 2', english: 'Wistoria: Wand and Sword Season 2', synonyms: [], kind: 'tv', episodes: 12 },
+  ];
+  assert.deepEqual([pickAnime(list, ['Wistoria: Wand and Sword'], 2, 11)?.anime.id, pickAnime(list, ['Wistoria: Wand and Sword'], null, 1)?.anime.id], [59983, 58059]);
+  assert.equal(pickAnime(list, ['Wistoria: Wand and Sword'], 2, 11)?.sure, true);
 });

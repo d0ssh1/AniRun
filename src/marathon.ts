@@ -9,7 +9,7 @@ import { Seat, wait } from './player/seat';
 import { Skipper, type NextUp, type SkipHost } from './player/skipper';
 import { clock, count, pickTranslation, span, type Episode, type Translation } from './shared/episodes';
 import { borrowEnding, cleanMarks, withEdits, type Kind, type Mark, type RawMark } from './shared/marks';
-import type { MarksRequest, MarksResponse, Status } from './shared/messages';
+import type { MarkSearch, MarksRequest, MarksResponse, Status } from './shared/messages';
 import { isWatched, remember, resumeAt, saveMemory, saveSettings, type SeriesMemory, type Settings, type SkipMode } from './shared/settings';
 import { embedUrl, loadTranslations, turnPage, type Series } from './site/anime365';
 
@@ -34,6 +34,7 @@ export class Marathon implements SkipHost {
   private skipper!: Skipper;
   private marks: Mark[] = [];
   private known: Mark[] = [];
+  private search: MarkSearch = 'looking';
   private savedAt = 0;
   /** Место в серии уже выбрано: до этого нули плеера затёрли бы запомненное. */
   private settled = false;
@@ -166,10 +167,14 @@ export class Marathon implements SkipHost {
   /* ------------------------------------ метки ------------------------------------ */
 
   private async loadMarks(): Promise<void> {
+    this.search = 'looking';
     const { episode, seat } = this;
     for (let tries = 0; seat.duration === 0 && tries < 100; tries += 1) await wait(200);
     // Склеенное из частей видео отдаёт время каждой части отдельно – метки легли бы мимо.
-    if (seat.inParts || seat.duration === 0) return;
+    if (seat.inParts || seat.duration === 0) {
+      this.search = 'done';
+      return;
+    }
     const { duration } = seat;
     let marks = cleanMarks(await this.ask(episode.number, duration), duration);
     if (!marks.some((mark) => mark.kind === 'ed')) {
@@ -178,16 +183,25 @@ export class Marathon implements SkipHost {
     }
     if (this.seat !== seat || this.stopped) return;
     this.known = marks;
+    if (this.search === 'looking') this.search = 'done';
     this.applyMarks();
   }
 
   private async ask(number: number, duration: number): Promise<RawMark[]> {
+    if (!this.series.malId) this.search = 'unknown';
     if (!this.series.malId || !Number.isInteger(number)) return [];
     try {
-      const request: MarksRequest = { type: 'anirun:marks', malId: this.series.malId, episode: number, duration };
-      const response = (await chrome.runtime.sendMessage(request)) as MarksResponse;
-      return 'marks' in response ? response.marks : [];
+      const request: MarksRequest = { type: 'anirun:marks', malId: this.series.malId, titles: this.series.names, episode: number, duration };
+      for (const pause of [0, 5000, 30_000]) {
+        if (pause) await wait(pause);
+        if (this.stopped) return [];
+        const response = (await chrome.runtime.sendMessage(request)) as MarksResponse;
+        if ('marks' in response && (response.marks.length || !response.later)) return response.marks;
+      }
+      this.search = 'failed';
+      return [];
     } catch {
+      this.search = 'failed';
       return [];
     }
   }
@@ -526,6 +540,7 @@ export class Marathon implements SkipHost {
       line: total > 1 ? `Серия ${this.episode.number} из ${this.series.episodes[total - 1]?.number}` : this.episode.name,
       duration: this.seat.duration,
       marks: this.marks.filter((mark) => mark.kind !== 'recap'),
+      search: this.search,
     };
   }
 

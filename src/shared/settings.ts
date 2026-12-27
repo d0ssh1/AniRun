@@ -67,6 +67,8 @@ export interface SeriesMemory {
   edits: Record<string, Edits>;
   /** Что в этом аниме решили смотреть: само не пропускается, пока зритель снова не нажмёт «Пропустить». */
   watch: Partial<Record<Kind, true>>;
+  /** Уже сказали, что меток нет: на каждой серии это был бы шум. */
+  told?: true;
 }
 
 const memoryKey = (series: number | string): string => `series:${series}`;
@@ -74,7 +76,7 @@ const memoryKey = (series: number | string): string => `series:${series}`;
 export async function loadMemory(series: number | string): Promise<SeriesMemory> {
   const key = memoryKey(series);
   const stored = (await chrome.storage.local.get(key))[key] as Partial<SeriesMemory> | undefined;
-  return { seen: stored?.seen ?? {}, edits: stored?.edits ?? {}, watch: stored?.watch ?? {} };
+  return { seen: stored?.seen ?? {}, edits: stored?.edits ?? {}, watch: stored?.watch ?? {}, ...(stored?.told ? { told: true } : {}) };
 }
 
 export async function saveMemory(series: number | string, memory: SeriesMemory): Promise<void> {

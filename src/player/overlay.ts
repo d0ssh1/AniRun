@@ -172,6 +172,11 @@ export class Overlay {
     this.layer.style.setProperty('--bottom', `${bottom}px`);
   }
 
+  /** Предлагаем ли сейчас что-то пропустить. */
+  get offering(): boolean {
+    return this.button !== null;
+  }
+
   /** Что-нибудь сейчас на экране? */
   get busy(): boolean {
     return this.corner.childElementCount > 0;

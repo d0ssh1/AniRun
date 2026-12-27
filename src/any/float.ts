@@ -1,5 +1,6 @@
 /** Держит наш слой точно над видео в чужом плеере и поднимает кнопку над его панелью, когда та видна. */
 import type { Overlay } from '../player/overlay';
+import { covered, Rivals } from './rivals';
 import { rootOf } from './roots';
 
 /** Отступ кнопки от панели плеера и от края видео, если панели нет, px. */
@@ -44,12 +45,16 @@ export function barHeight(video: HTMLVideoElement, area: DOMRect, ours: Element)
 
 export class Float {
   private timer = 0;
+  private readonly rivals = new Rivals();
 
   constructor(private readonly video: HTMLVideoElement, private readonly overlay: Overlay) {
     overlay.host.style.cssText = 'all: initial; position: fixed; z-index: 2147483000; pointer-events: none;';
     this.place();
     // Панель плеера прячется без событий, страница прокручивается, плеер растягивается – проще смотреть самим.
-    this.timer = window.setInterval(() => this.overlay.busy && this.place(), 200);
+    this.timer = window.setInterval(() => {
+      if (!this.overlay.offering) this.rivals.show();
+      if (this.overlay.busy) this.place();
+    }, 200);
   }
 
   place(): void {
@@ -59,6 +64,8 @@ export class Float {
     if (host.parentElement !== parent) parent.append(host);
     const area = video.getBoundingClientRect();
     const { style } = host;
+    style.visibility = covered(video) ? 'hidden' : 'visible';
+    if (overlay.offering) this.rivals.hide(video, area);
     style.width = `${area.width}px`;
     style.height = `${area.height}px`;
     // Внутри сдвинутого через transform родителя fixed считается от него: поправляем по факту.
@@ -71,5 +78,6 @@ export class Float {
 
   remove(): void {
     clearInterval(this.timer);
+    this.rivals.show();
   }
 }
