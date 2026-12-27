@@ -126,6 +126,36 @@
   box-shadow: 0 0 0 1px var(--anirun-line);
   font-family: var(--anirun-font);
 }
+/*
+ * Между кнопкой и её меню лежит полоса времени. Раньше мышь по дороге попадала на неё, и меню тут же пропадало.
+ * Теперь кнопка под мышью выше полосы, от меню до неё – невидимый мостик, а если с него сорвались, меню ждёт четверть секунды.
+ */
+.anirun .video-js .vjs-menu-button:hover {
+  z-index: 4;
+}
+.anirun .video-js .vjs-menu-button .vjs-menu:not([hidden]) {
+  display: block;
+  border-top-color: transparent;
+  visibility: hidden;
+  transition: visibility 0s 0.25s;
+}
+.anirun .video-js .vjs-menu-button:hover .vjs-menu,
+.anirun .video-js .vjs-menu-button .vjs-menu.vjs-lock-showing {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.anirun .video-js .vjs-menu-button .vjs-menu::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -5em;
+  width: 10em;
+  height: 1.6em;
+}
+/* Перешли на соседнюю кнопку – прежнее меню не ждёт. */
+.anirun .video-js:has(.vjs-menu-button:hover) .vjs-menu-button:not(:hover) .vjs-menu {
+  transition-delay: 0s;
+}
 .anirun .video-js .vjs-menu li:is(:hover, :focus) {
   background: var(--anirun-line);
   color: #fff;

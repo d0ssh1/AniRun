@@ -37,6 +37,10 @@ export class Marathon implements SkipHost {
   private savedAt = 0;
   /** Место в серии уже выбрано: до этого нули плеера затёрли бы запомненное. */
   private settled = false;
+  /** Метки серии нашлись или их нет. */
+  private marked: Promise<void> = Promise.resolve();
+  /** Место, метки и номер серии уже на экране: плеер можно показывать. */
+  readonly placed: Promise<void>;
   private busy = false;
   private prepared: Prepared | null = null;
   private preparing: Promise<Prepared | null> | null = null;
@@ -58,7 +62,7 @@ export class Marathon implements SkipHost {
     window.addEventListener('pagehide', this.save);
     document.addEventListener('visibilitychange', this.save);
     this.sit();
-    void this.resume();
+    this.placed = Promise.all([this.resume(), Promise.race([this.marked, wait(600)])]).then(() => undefined);
   }
 
   get frame(): HTMLIFrameElement {
@@ -138,7 +142,7 @@ export class Marathon implements SkipHost {
     this.onFullscreen();
     this.label();
     this.applyMarks();
-    void this.loadMarks();
+    this.marked = this.loadMarks();
     if (this.settings.marathon) void this.find();
   }
 
@@ -391,12 +395,12 @@ export class Marathon implements SkipHost {
     else if (event.code === 'KeyN' && event.shiftKey && this.following) void this.go(this.following, 'viewer');
     else if (event.code === 'KeyP' && event.shiftKey && this.index > 0) void this.go(this.series.episodes[this.index - 1] as Episode, 'viewer');
     else if (event.code === 'KeyF' && !event.shiftKey && inside) this.toggleFull(event);
-    else if (event.key === 'Escape' && this.overlay.panelOpen) {
+    else if (event.key === 'Escape' && this.overlay.panelOpen && !this.overlay.closeList()) {
       const byKeys = this.overlay.focused;
       this.overlay.togglePanel(false);
       if (byKeys) this.seat.chip.focus();
     }
-    else used = false;
+    else used = event.key === 'Escape' && this.overlay.panelOpen;
     if (!used) return;
     event.preventDefault();
     event.stopImmediatePropagation();

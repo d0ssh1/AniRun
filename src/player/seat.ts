@@ -104,6 +104,11 @@ export class Seat {
     return this.video.readyState >= 3;
   }
 
+  /** Картинка на том месте, где продолжаем, уже видна. */
+  async drawn(): Promise<void> {
+    while (this.video.seeking || this.video.readyState < 2) await wait(50);
+  }
+
   on<T extends Event>(target: EventTarget, type: string, listener: (event: T) => void, capture = false): void {
     target.addEventListener(type, listener as EventListener, capture);
     this.undo.push(() => target.removeEventListener(type, listener as EventListener, capture));

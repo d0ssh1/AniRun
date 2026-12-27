@@ -12,8 +12,7 @@
   --ink: #14171f;
   --font: Inter, 'Segoe UI', 'Noto Sans JP', 'Yu Gothic UI', system-ui, sans-serif;
 }
-button,
-select {
+button {
   font: inherit;
   color: inherit;
 }
@@ -24,7 +23,7 @@ button {
   background: none;
   cursor: pointer;
 }
-:is(button, select, input):focus-visible {
+:is(button, input):focus-visible {
   outline: 2px solid var(--yellow);
   outline-offset: 1px;
 }

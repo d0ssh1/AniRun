@@ -56,11 +56,11 @@ export function clock(seconds: number): string {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`;
 }
 
-/** «3 ч 47 мин». */
+/** «3 ч 47 мин»; дольше суток минуты ни к чему. */
 export function span(seconds: number): string {
   const total = Math.max(1, Math.round(seconds / 60));
   const hours = Math.floor(total / 60);
-  const minutes = total % 60;
+  const minutes = hours < 24 ? total % 60 : 0;
   return [hours ? `${hours} ч` : '', minutes ? `${minutes} мин` : ''].filter(Boolean).join(' ');
 }
 

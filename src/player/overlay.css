@@ -170,7 +170,7 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  width: min(332px, calc(100% - 24px));
+  width: min(332px + max(0, var(--digits, 2) - 2) * 50px, calc(100% - 24px));
   box-sizing: border-box;
   overflow: hidden auto;
   border-radius: 6px;
@@ -205,10 +205,33 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+/* Сотни стоят в тех же столбцах, что и серии, но без клеток: это переход, а не серия. */
+.jumps {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  margin-bottom: 4px;
+  /* Справа столько же места, сколько у списка занимает полоса прокрутки. */
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.jumps button {
+  height: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.jumps button:hover {
+  color: var(--text);
+}
+.jumps [aria-current] {
+  color: var(--text);
+  font-weight: 600;
+}
 /* По десять в ряд: 147-я всегда под 137-й. Клетки вплотную, и просмотренное сливается в полосу. */
 .map {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   row-gap: 1px;
   max-height: 185px;
   margin: 0 0 8px;
@@ -261,15 +284,62 @@
   outline-color: var(--ink);
   outline-offset: -4px;
 }
-select {
-  max-width: 170px;
-  padding: 5px 8px;
-  border: 0;
+/* Выпадающий список: тот же вид, что у меню качества в плеере. */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 10px;
   border-radius: 4px;
   background: var(--raised);
-  color: var(--text);
-  color-scheme: dark;
-  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s;
+}
+.choice:hover,
+.choice[aria-expanded='true'] {
+  background: var(--line);
+}
+.choice svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.options {
+  position: fixed;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 4px 0;
+  overflow: hidden auto;
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--on) transparent;
+}
+.options button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+.options button:is(:hover, :focus-visible) {
+  background: var(--line);
+  color: #fff;
+}
+.options button:focus-visible {
+  outline: none;
+}
+.options [aria-selected='true'],
+.options [aria-selected='true']:is(:hover, :focus-visible) {
+  color: var(--yellow);
 }
 .panel .row {
   min-height: 34px;

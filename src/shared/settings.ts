@@ -27,12 +27,21 @@ export function complete(stored: unknown): Settings {
   return { marathon, opening: mode(known.opening), ending: mode(known.ending), sites: known.sites ?? {} };
 }
 
+/**
+ * Расширение обновили, а вкладку нет: в ней осталась прежняя копия, и любое обращение к chrome.* теперь падает.
+ * Серию она доигрывает, но больше ничего не ищет и не записывает.
+ */
+export function alive(): boolean {
+  return Boolean(chrome.runtime?.id);
+}
+
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get(KEY);
   return complete(stored[KEY]);
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
+  if (!alive()) return;
   await chrome.storage.local.set({ [KEY]: { ...(await loadSettings()), ...patch } });
 }
 
@@ -69,6 +78,7 @@ export async function loadMemory(series: number | string): Promise<SeriesMemory>
 }
 
 export async function saveMemory(series: number | string, memory: SeriesMemory): Promise<void> {
+  if (!alive()) return;
   await chrome.storage.local.set({ [memoryKey(series)]: memory });
 }
 

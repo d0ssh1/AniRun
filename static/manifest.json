@@ -2,12 +2,25 @@
   "manifest_version": 3,
   "name": "AniRun – марафон и пропуск опенинга",
   "short_name": "AniRun",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Серии аниме идут подряд, опенинг и эндинг пропускаются сами. На любом сайте.",
   "minimum_chrome_version": "120",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "background": { "service_worker": "background.js" },
   "content_scripts": [
+    {
+      "matches": [
+        "*://smotret-anime.app/*",
+        "*://smotret-anime.co/*",
+        "*://smotret-anime.com/*",
+        "*://smotret-anime.online/*",
+        "*://smotret-anime.org/*",
+        "*://anime365.ru/*",
+        "*://anime-365.ru/*"
+      ],
+      "js": ["early.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "*://smotret-anime.app/*",

@@ -10,7 +10,7 @@ import { findStep } from './any/steps';
 import { answerTop, siteHost } from './any/top';
 import { identify, seriesPath, siteOf } from './shared/episode';
 import { STATUS_MESSAGE, type FilmNotice, type FindRequest, type FoundAnime, type GoNotice, type Pending, type Status, type TabRequest, type TopAsk, type TopPage, type TopRequest } from './shared/messages';
-import { loadMemory, loadSettings, onSettings } from './shared/settings';
+import { alive, loadMemory, loadSettings, onSettings } from './shared/settings';
 
 const TOP = window === window.top;
 const TICK_MS = 1000;
@@ -160,6 +160,11 @@ async function recognize(video: HTMLVideoElement, mine: number): Promise<void> {
 }
 
 function tick(): void {
+  if (!alive()) {
+    clearInterval(timer);
+    round += 1;
+    return;
+  }
   // Сайт сам сменил плеер, пока он был во весь экран: разворачивать больше нечего.
   if (filmLost()) void send({ type: 'anirun:film', on: false });
   const video = mainVideo();
@@ -176,7 +181,9 @@ function tick(): void {
   round += 1;
   // Другое видео – прежние метки уже не про него.
   drop();
-  void recognize(video, round);
+  void recognize(video, round).catch((error: unknown) => {
+    if (alive()) throw error;
+  });
 }
 
 function drop(): void {
@@ -272,5 +279,5 @@ onSettings((settings) => {
 });
 // Из полного экрана вышли клавишей F11.
 if (TOP) window.matchMedia('(display-mode: fullscreen)').addEventListener('change', (event) => !event.matches && filmOn() && !document.fullscreenElement && void send({ type: 'anirun:film', on: false }));
-setInterval(tick, TICK_MS);
+const timer = setInterval(tick, TICK_MS);
 tick();

@@ -68,7 +68,7 @@ function fromList(doc: Document, current: number, step: Step): HTMLElement | nul
   for (const list of [...lists].slice(0, 120)) {
     const items = new Map<number, HTMLElement>();
     const found = list.querySelectorAll<HTMLElement>('a, button, li, option, [role="button"], [onclick], [data-number], [data-episode], div, span');
-    if (found.length > 6000) continue;
+    if (found.length > 12_000) continue;
     for (const item of Array.from(found)) {
       if (item.childElementCount > 6 || item.tagName === 'OPTION' || sideList(item)) continue;
       const value = numberOf(item);

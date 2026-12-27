@@ -2,6 +2,7 @@
 import { clock, type Episode } from '../shared/episodes';
 import type { Kind, Mark } from '../shared/marks';
 import type { Settings } from '../shared/settings';
+import { Choice } from './choice';
 import { el, toggle, type Toggle } from './controls';
 import controls from './controls.css';
 import styles from './overlay.css';
@@ -45,6 +46,10 @@ export interface NoteAction {
 
 /** Отступ карты от краёв и от полосы времени, px. */
 const EDGE = 12;
+/** Дальше стольких серий нужны переходы по сотням. */
+const LONG = 200;
+/** Дальше стольких серий остановку не загадывают. */
+const STOP_AHEAD = 24;
 /** Толщина полосы времени над панелью плеера, px. */
 const BAR = 8;
 
@@ -215,6 +220,11 @@ export class Overlay {
     this.panel?.focus();
   }
 
+  /** Esc сперва закрывает раскрытый список и только потом карту. */
+  closeList(): boolean {
+    return this.panel?.closeList() ?? false;
+  }
+
   get focused(): boolean {
     return Boolean(this.host.shadowRoot?.activeElement);
   }
@@ -235,11 +245,12 @@ class Panel {
   readonly root: HTMLElement;
   private left: HTMLElement;
   private map: HTMLElement;
+  private jumps: HTMLElement;
   private marathon: Toggle;
   private opening: Toggle;
   private ending: Toggle;
   private endingHint: HTMLElement;
-  private stop: HTMLSelectElement;
+  private stop: Choice;
   private stopRow: HTMLElement;
   private timesTitle: HTMLElement;
   private times: HTMLElement;
@@ -250,12 +261,13 @@ class Panel {
   constructor(private readonly doc: Document, private readonly actions: PanelActions) {
     this.left = el(doc, 'p', { className: 'left' });
     this.map = el(doc, 'div', { className: 'map', attrs: { role: 'group', 'aria-label': 'Серии' } });
+    this.jumps = el(doc, 'div', { className: 'jumps', hidden: true, attrs: { role: 'group', 'aria-label': 'Перейти к серии' } });
+    this.map.addEventListener('scroll', () => this.markJump());
     this.marathon = toggle(doc, 'Включать серии подряд', 'marathon', (marathon) => actions.settings({ marathon }));
     this.opening = toggle(doc, 'Пропускать опенинг', 'opening', (on) => actions.settings({ opening: on ? 'auto' : 'button' }));
     this.ending = toggle(doc, 'Пропускать эндинг', 'ending', (on) => actions.settings({ ending: on ? 'auto' : 'button' }));
-    this.stop = el(doc, 'select', { id: 'stop' });
-    this.stop.addEventListener('change', () => actions.stopAfter(this.stop.value ? Number(this.stop.value) : null));
-    this.stopRow = el(doc, 'div', { className: 'row' }, el(doc, 'label', { textContent: 'Остановиться', htmlFor: 'stop' }), this.stop);
+    this.stop = new Choice(doc, 'Остановиться', (value) => actions.stopAfter(value ? Number(value) : null));
+    this.stopRow = el(doc, 'div', { className: 'row' }, 'Остановиться', this.stop.root);
     this.endingHint = el(doc, 'p', { className: 'hint', textContent: 'Сработает, когда серии идут подряд' });
     this.timesTitle = el(doc, 'span');
     this.times = el(doc, 'div', { className: 'times' });
@@ -263,16 +275,24 @@ class Panel {
     const summary = el(doc, 'summary', {}, this.timesTitle);
     summary.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>');
     const details = el(doc, 'details', {}, summary, this.times, this.timesHint);
+    // Список лежит поверх панели и за ней не едет: прокрутили или щёлкнули мимо – закрываем.
+    this.root = el(doc, 'div', { className: 'panel', attrs: { role: 'dialog', 'aria-label': 'Серии и марафон' } });
+    this.root.addEventListener('scroll', () => this.stop.close());
+    this.root.addEventListener('pointerdown', (event) => !event.composedPath().includes(this.stop.root) && this.stop.close());
     // Раскрылось ниже края панели – подвинуть, чтобы не искать.
     details.addEventListener('toggle', () => details.open && details.scrollIntoView({ block: 'nearest' }));
-    this.root = el(
-      doc,
-      'div',
-      { className: 'panel', attrs: { role: 'dialog', 'aria-label': 'Серии и марафон' } },
-      el(doc, 'section', {}, el(doc, 'div', { className: 'head' }, el(doc, 'h2', { textContent: 'Серии' }), this.left), this.map),
+    this.root.append(
+      el(doc, 'section', {}, el(doc, 'div', { className: 'head' }, el(doc, 'h2', { textContent: 'Серии' }), this.left), this.jumps, this.map),
       el(doc, 'section', {}, this.marathon.row, this.stopRow),
       el(doc, 'section', {}, this.opening.row, this.ending.row, this.endingHint, details),
     );
+  }
+
+  /** Закрыть раскрытый список; false – он и так закрыт. */
+  closeList(): boolean {
+    const { isOpen } = this.stop;
+    this.stop.close(this.stop.root.querySelector(':focus-visible') !== null);
+    return isOpen;
   }
 
   update(state: PanelState): void {
@@ -292,7 +312,47 @@ class Panel {
 
   reveal(): void {
     const current = this.map.querySelector<HTMLElement>('[aria-current]');
-    if (current) this.map.scrollTop = current.offsetTop - this.map.clientHeight / 2 + current.offsetHeight / 2;
+    if (current) this.map.scrollTop = this.top(current) - this.map.clientHeight / 2 + current.offsetHeight / 2;
+    this.markJump();
+  }
+
+  /** Где серия внутри списка, если считать от его начала. */
+  private top(item: HTMLElement): number {
+    return item.getBoundingClientRect().top - this.map.getBoundingClientRect().top + this.map.scrollTop;
+  }
+
+  /** Сотни длинного сериала: 1, 101, 201… Нажали – список встал на эту серию. */
+  private drawJumps(episodes: Episode[]): void {
+    this.jumps.hidden = episodes.length <= LONG;
+    if (this.jumps.hidden) return;
+    let hundred = -1;
+    const items: HTMLElement[] = [];
+    episodes.forEach((episode, index) => {
+      const own = Math.floor((episode.number - 1) / 100);
+      if (own <= hundred) return;
+      hundred = own;
+      const button = el(this.doc, 'button', { type: 'button', textContent: String(episode.number), title: `К серии ${episode.number}` });
+      button.dataset.index = String(index);
+      button.addEventListener('click', () => {
+        const target = this.map.children[index] as HTMLElement;
+        this.map.scrollTop = this.top(target);
+      });
+      items.push(button);
+    });
+    this.jumps.replaceChildren(...items);
+  }
+
+  /** Подсветить сотню, на которой стоит список. */
+  private markJump(): void {
+    if (this.jumps.hidden) return;
+    const middle = this.map.scrollTop + this.map.clientHeight / 2;
+    let own: Element | null = null;
+    for (const jump of Array.from(this.jumps.children) as HTMLElement[]) {
+      jump.removeAttribute('aria-current');
+      const first = this.map.children[Number(jump.dataset.index)] as HTMLElement | undefined;
+      if (first && (!own || this.top(first) <= middle)) own = jump;
+    }
+    own?.setAttribute('aria-current', 'true');
   }
 
   private drawMap({ episodes, currentId, seen, stopAfter, settings }: PanelState): void {
@@ -312,24 +372,27 @@ class Panel {
           className: settings.marathon && index > last ? 'is-after' : '',
         });
         button.style.setProperty('--seen', String(part));
-        // Десятки стоят столбцами, даже если сезон начинается не с первой серии.
+        // Десятки стоят столбцами, даже если сезон начинается не с первой серии или между ними есть 11.5.
         if (index === 0 && Number.isInteger(episode.number) && episode.number > 1) button.style.gridColumnStart = String(((episode.number - 1) % 10) + 1);
+        else if (episodes.length > 20 && episode.number % 10 === 1) button.style.gridColumnStart = '1';
         if (index === current) button.setAttribute('aria-current', 'true');
         else button.addEventListener('click', () => this.actions.open(episode));
         return button;
       }),
     );
     this.map.scrollTop = scroll;
+    // Трёх- и четырёхзначным номерам нужна клетка шире.
+    this.root.style.setProperty('--digits', String(String(Math.floor(episodes.at(-1)?.number ?? 1)).length));
+    this.drawJumps(episodes);
+    this.markJump();
 
     const ahead = episodes.slice(Math.max(0, current));
     this.stopRow.hidden = !settings.marathon || ahead.length < 2;
-    this.stop.replaceChildren(
-      el(this.doc, 'option', { value: '', textContent: 'После последней' }),
-      ...ahead.slice(0, -1).map((episode, index) =>
-        el(this.doc, 'option', { value: String(episode.id), textContent: index === 0 ? 'После этой' : `После ${episode.number}` }),
-      ),
+    const near = ahead.slice(0, -1).slice(0, STOP_AHEAD);
+    this.stop.set(
+      [{ value: '', text: 'После последней' }, ...near.map((episode, index) => ({ value: String(episode.id), text: index === 0 ? 'После этой' : `После ${episode.number}` }))],
+      stopAfter === null ? '' : String(stopAfter),
     );
-    this.stop.value = stopAfter === null ? '' : String(stopAfter);
   }
 
   /** Время меток: нажатие на число ставит вместо него текущий момент видео. */
